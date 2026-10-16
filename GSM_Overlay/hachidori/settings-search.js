@@ -20,7 +20,8 @@ export function createSettingsSearch({ document, navigate }) {
     const link = document.createElement("a");
     link.href = `#${section.id}`;
     const breadcrumb = document.createElement("small");
-    const sectionPath = sectionGroup ? `${sectionGroup} › ${sectionName}` : sectionName;
+    // Dictionaries › Dictionaries says its destination once.
+    const sectionPath = sectionGroup && sectionGroup !== sectionName ? `${sectionGroup} › ${sectionName}` : sectionName;
     let breadcrumbText = sectionGroup && label === sectionName ? sectionGroup : sectionPath;
     if (group && group !== label) breadcrumbText = `${sectionPath} › ${group}`;
     breadcrumb.textContent = breadcrumbText;
@@ -60,7 +61,8 @@ export function createSettingsSearch({ document, navigate }) {
     // Read mounted labels on demand, including lazy controls once populated.
     const candidates = section.querySelectorAll("h1, h2, h3, legend, summary, label, button[id]");
     for (const target of candidates) {
-      if (target.closest("template, [role=status], output")) continue;
+      // A control the selected theme hides is not offered: it is not there to reach.
+      if (target.closest("template, [role=status], output, [data-design-setting][hidden], [data-design-group][hidden]")) continue;
       const label = text(target.querySelector(".field-label"))
         || text(target.querySelector("span")) || text(target);
       if (!label) continue;
@@ -77,8 +79,9 @@ export function createSettingsSearch({ document, navigate }) {
     if (!words.length) { navigate(); return; }
     results.replaceChildren();
     panel.hidden = false;
-    document.getElementById("library-navigation").hidden = true;
-    for (const section of document.querySelectorAll("main > section:not([data-settings-unavailable='true'])")) {
+    for (const tabs of document.querySelectorAll(".section-tabs")) tabs.hidden = true;
+    // A section whose experimental flag is off is not offered either.
+    for (const section of document.querySelectorAll("main > section:not([data-settings-unavailable='true']):not([data-settings-gated])")) {
       searchSection(section, words);
     }
     const matches = results.childElementCount;

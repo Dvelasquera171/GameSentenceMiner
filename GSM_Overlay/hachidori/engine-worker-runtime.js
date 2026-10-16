@@ -9,23 +9,21 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { LOW_MEMORY_WORKER_NAME } from "./engine-recycler.js";
+import { engineWorkerConfig } from "./engine-recycler.js";
 import {
   configureEngineService,
   handleEngineMessage,
   startEngine,
 } from "./engine-service.js";
 import { boundResponseFailure } from "./response-limits.js";
+import { captureDebugLog } from "./debug-log.js";
+import { describeError } from "./error-text.js";
 
 let nextHostRequestId = 0;
 let nextProgressId = 0;
 const HOST_REQUEST_TIMEOUT_MS = 30_000;
 const pendingHostRequests = new Map();
 const pendingProgressAcks = new Map();
-
-function describe(error) {
-  return error instanceof Error ? error.message || String(error) : String(error);
-}
 
 function requestHost(message) {
   nextHostRequestId += 1;
@@ -71,12 +69,15 @@ function importInIsolatedWorker(request) {
       type: "module",
       name: "hoshidicts-import",
     });
+    let settled = false;
     const settle = (finish) => (value) => {
+      if (settled) return;
+      settled = true;
       worker.terminate();
       finish(value);
     };
     worker.addEventListener("error", (event) => settle(reject)(
-      new Error(describe(event.error || event.message) || "the import worker failed"),
+      new Error(describeError(event.error || event.message) || "the import worker failed"),
     ));
     worker.addEventListener("messageerror", () => settle(reject)(
       new Error("the import worker sent an unreadable message"),
@@ -84,25 +85,37 @@ function importInIsolatedWorker(request) {
     worker.addEventListener("message", (event) => {
       if (event.data?.channel !== "import-result") return;
       if (event.data.error === undefined) settle(resolve)(event.data.report);
-      else settle(reject)(new Error(event.data.error));
+      else settle(reject)(Object.assign(new Error(event.data.error), { errorCode: event.data.errorCode }));
     });
-    worker.postMessage({ channel: "import", ...request }, [
-      request.archive.buffer,
-      ...request.resources.map((resource) => resource.bytes.buffer),
-    ]);
+    try {
+      worker.postMessage({ channel: "import", ...request }, [
+        request.archive.buffer,
+        ...request.resources.map((resource) => resource.bytes.buffer),
+      ]);
+    } catch (error) {
+      settle(reject)(error);
+    }
   });
 }
 
-export function startEngineWorker({ createHoshidicts, storageBackend }) {
-  // offscreen.js picks the name; see engine-recycler.js.
-  const lowMemory = globalThis.name === LOW_MEMORY_WORKER_NAME;
+export function startEngineWorker({ createHoshidicts, storageBackend, threaded = true }) {
+  captureDebugLog(globalThis, { context: "engine-worker" });
+  // offscreen.js picks the name; see engine-recycler.js. The single-thread
+  // build has no pool or import threading for Low memory mode to reduce, and
+  // keeps resident entries like the document engine.
+  const config = engineWorkerConfig(globalThis.name, storageBackend);
+  const lowMemory = threaded && config.lowMemory;
   // Read by the -sPTHREAD_POOL_SIZE expression in wasm/CMakeLists.txt.
   if (lowMemory) globalThis.HACHIDORI_PTHREAD_POOL_SIZE = LOW_MEMORY_PTHREAD_POOL_SIZE;
   configureEngineService(requestHost, {
     createHoshidicts,
     storageBackend,
-    threaded: true,
-    lowRam: lowMemory,
+    threaded,
+    lowRam: !threaded || lowMemory,
+    pagedDictionaries: threaded && config.pagedDictionaries,
+    dictionaryEntryStorage: threaded ? config.dictionaryEntryStorage : "auto",
+    dictionaryIndexStorage: threaded ? config.dictionaryIndexStorage : "auto",
+    useLessRamByDefault: config.useLessRamByDefault,
     reportProgress: reportEngineProgress,
     // Two IDBFS instances cannot share one store, so only direct OPFS can
     // import outside the engine.
@@ -147,7 +160,7 @@ function onHostMessage(event) {
         type: `${data.message?.type || "hd_unknown"}_result`,
         requestId: data.message?.requestId ?? null,
         ok: false,
-        error: describe(error),
+        error: describeError(error),
       }),
     }),
   );

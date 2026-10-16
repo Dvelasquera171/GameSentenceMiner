@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "GameSentenceMiner"
-version = "2026.9.5"
+version = "2026.10.0"
 description = "A tool for mining sentences from games. Update: Dependencies, replay buffer based line searching, and bug fixes."
 readme = "README.md"
 requires-python = ">=3.10, <3.14"
@@ -94,6 +94,7 @@ dependencies = [
   "google-genai~=1.70.0",
   "windows-capture>=2.0.0 ; sys_platform == 'win32'",
   "tzlocal>=5.3,<6",
+  "send2trash>=1.8.3",
 ]
 
 

@@ -60,6 +60,20 @@
             <div class="card-actions"><button class="action-btn" id="refreshArchiveFiles">Refresh files</button></div>
             <p id="archiveFilesStatus" role="status" aria-live="polite"></p>
         </div>
+        <div class="management-card" id="resetReadingDataCard">
+            <div class="card-header"><div class="card-icon">🧹</div><h2 class="card-title">Start Fresh</h2></div>
+            <p class="card-description">Delete every game and anime GSM has recorded: sentences, reading sessions, reviews and statistics. Settings, goals and your Anki cards are kept. To remove a single game instead, use Manage Games &amp; Data.</p>
+            <p id="resetReadingDataSummary" role="status">Loading…</p>
+            <p class="card-description">GSM saves a full backup first. To undo, close GSM and copy the backup over <code>gsm.db</code>. Saved game archive files are not touched.</p>
+            <div class="form-group">
+                <label class="form-label" for="resetReadingDataConfirm">Type DELETE to confirm</label>
+                <input id="resetReadingDataConfirm" class="form-input" type="text" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="card-actions">
+                <button class="action-btn danger" id="resetReadingDataBtn" disabled>Delete all games &amp; sentences</button>
+            </div>
+            <p id="resetReadingDataStatus" role="status" aria-live="polite"></p>
+        </div>
         <!-- Manage Game Data Card -->
         <div class="management-card game-data">
             <div class="card-header">

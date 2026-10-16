@@ -16,6 +16,7 @@ from flask import Blueprint, request, jsonify
 from GameSentenceMiner.util.config.configuration import logger
 from GameSentenceMiner.util.cron import cron_scheduler
 from GameSentenceMiner.util.database.db import GameLinesTable
+from GameSentenceMiner.util.database.user_data import delete_game_side_data
 from GameSentenceMiner.util.jiten_difficulty import get_jiten_difficulty_label
 from GameSentenceMiner.web.game_profiles import invalidate_game_profiles_cache
 
@@ -561,6 +562,7 @@ def api_delete_game_lines(game_id):
         # Also delete the game record from games table
         GameLinesTable._db.execute(f"DELETE FROM {GamesTable._table} WHERE id = ?", (game_id,), commit=True)
         GamesTable.clear_name_id_cache()
+        delete_game_side_data([game_id])
 
         logger.info(
             f"PERMANENTLY DELETED game '{game_name}' (id={game_id}): deleted {lines_to_delete} lines and game record"

@@ -99,7 +99,41 @@ async function loadDatabaseMaintenance() {
     }
 }
 
+async function loadReadingDataSummary() {
+    const response = await fetch('/api/database/reading-data');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Unable to load reading data');
+    document.getElementById('resetReadingDataSummary').textContent =
+        `${data.games.toLocaleString()} games · ${data.lines.toLocaleString()} sentences`;
+}
+
+function setupReadingDataReset() {
+    const input = document.getElementById('resetReadingDataConfirm');
+    if (!input) return;
+    const button = document.getElementById('resetReadingDataBtn');
+    const status = document.getElementById('resetReadingDataStatus');
+    loadReadingDataSummary().catch(error => { status.textContent = error.message; });
+    input.addEventListener('input', () => { button.disabled = input.value.trim() !== 'DELETE'; });
+    button.addEventListener('click', async () => {
+        if (!window.confirm('Delete all games, anime and sentences from GSM? A backup will be saved first.')) return;
+        button.disabled = true;
+        status.textContent = 'Saving a backup, then deleting…';
+        try {
+            const result = await runDatabaseMaintenanceJob('/api/database/reading-data/reset', {confirm: 'DELETE'});
+            input.value = '';
+            status.textContent = `Deleted ${result.games.toLocaleString()} games and ${result.lines.toLocaleString()} sentences. Backup saved to ${result.backup_path}`;
+            await loadReadingDataSummary();
+            await loadDatabaseMaintenance();
+            if (typeof databaseManager !== 'undefined') await databaseManager.loadDashboardStats();
+        } catch (error) {
+            status.textContent = error.message;
+            button.disabled = input.value.trim() !== 'DELETE';
+        }
+    });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+    setupReadingDataReset();
     const status = document.getElementById('databaseMaintenanceStatus');
     if (!status) return;
     loadDatabaseMaintenance().catch(error => { status.textContent = error.message; });

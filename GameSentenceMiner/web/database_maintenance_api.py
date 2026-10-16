@@ -25,6 +25,7 @@ from GameSentenceMiner.util.database.maintenance import (
     save_maintenance_settings,
     vacuum_database,
 )
+from GameSentenceMiner.util.database.user_data import delete_all_reading_data, reading_data_summary
 
 
 def register_database_maintenance_routes(app):
@@ -86,6 +87,17 @@ def register_database_maintenance_routes(app):
         with jobs_lock:
             job = jobs.get(job_id)
             return (jsonify(dict(job)), 200) if job else (jsonify({"error": "Maintenance job not found"}), 404)
+
+    @app.get("/api/database/reading-data")
+    def reading_data():
+        return jsonify(reading_data_summary())
+
+    @app.post("/api/database/reading-data/reset")
+    def reset_reading_data():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") != "DELETE":
+            return jsonify({"error": "Type DELETE to confirm removing all games and sentences"}), 400
+        return start_job(lambda progress: delete_all_reading_data())
 
     @app.get("/api/database/archive-files")
     def archive_files():

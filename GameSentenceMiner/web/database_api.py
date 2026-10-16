@@ -14,6 +14,7 @@ from GameSentenceMiner.util.config.configuration import (
 from GameSentenceMiner.util.cron import cron_scheduler
 from GameSentenceMiner.util.database.db import GameLinesTable
 from GameSentenceMiner.util.database.db import gsm_db, get_db_directory
+from GameSentenceMiner.util.database.user_data import delete_game_side_data
 from GameSentenceMiner.web.game_profiles import invalidate_game_profiles_cache
 
 
@@ -1175,6 +1176,7 @@ def register_database_api_routes(app):
             deleted_game_records = 0
             if successful_deletions and game_record_ids_to_delete:
                 deleted_game_records = _delete_game_records_by_id(game_record_ids_to_delete)
+                delete_game_side_data(game_record_ids_to_delete)
                 logger.info(
                     "Deleted %s game record(s) after deleting lines for %s",
                     deleted_game_records,

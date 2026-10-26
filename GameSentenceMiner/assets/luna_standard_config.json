@@ -1,0 +1,18 @@
+{
+    "sourcestatus2": {
+        "texthook": { "use": true },
+        "ocr": { "use": false },
+        "copy": { "use": false },
+        "filetrans": { "use": false },
+        "mssr": { "use": false }
+    },
+    "network": 1,
+    "network_websocket": 1,
+    "networktcpenable": true,
+    "networktcpport": 2333,
+    "textoutputer": { "clipboard": { "use": false } },
+    "autostarthook": true,
+    "languageuse2": "en",
+    "srclang4": "auto",
+    "tgtlang4": "en"
+}

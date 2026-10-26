@@ -1192,29 +1192,29 @@ export default function App() {
     void window.ipcRenderer.invoke("state.set", "systemInfo", info);
   }, [platform]);
 
-  // // Check if setup wizard should show (first launch)
-  // useEffect(() => {
-  //   window.ipcRenderer
-  //     .invoke<{ hasCompletedSetup?: boolean; setupWizardVersion?: number }>(
-  //       "settings.getSettings"
-  //     )
-  //     .then((settings) => {
-  //       if (!settings?.hasCompletedSetup) {
-  //         setShowWizard(true);
-  //       }
-  //       setWizardChecked(true);
-  //     });
-  // }, []);
+  // "Set up this PC" wizard: once on private builds, after the first-install screen; reopenable from the header.
+  useEffect(() => {
+    let disposed = false;
+    void window.ipcRenderer.invoke<boolean>("pcSetup.shouldShow").then((show) => {
+      if (!disposed) {
+        setShowWizard(show === true);
+        setWizardChecked(true);
+      }
+    });
+    return () => {
+      disposed = true;
+    };
+  }, []);
 
-  // const handleWizardComplete = useCallback(() => {
-  //   setShowWizard(false);
-  // }, []);
+  const handleWizardComplete = useCallback(() => {
+    setShowWizard(false);
+  }, []);
 
   return (
     <div className="app-root">
-      {/* {wizardChecked && showWizard && (
+      {wizardChecked && showWizard && !shouldShowInstallSessionModal && (
         <SetupWizard onComplete={handleWizardComplete} />
-      )} */}
+      )}
       <header className="tab-bar">
         <div className="tab-buttons">
           {visibleTabs.map((tab) => (
@@ -1229,6 +1229,19 @@ export default function App() {
         </div>
         <div className="header-links">
           <AppUpdateNotice />
+          {isWindows ? (
+            <button
+              className="icon-link pc-setup-open"
+              data-tip={t("pcSetup.open")}
+              aria-label={t("pcSetup.open")}
+              onClick={() => {
+                setWizardChecked(true);
+                setShowWizard(true);
+              }}
+            >
+              {t("pcSetup.openShort")}
+            </button>
+          ) : null}
           <button
             className="icon-link"
             data-tip={t("app.header.github")}

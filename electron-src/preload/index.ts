@@ -68,6 +68,7 @@ const invokePrefixes = [
   "state.",
   "settings.",
   "ankiBeacon.",
+  "pcSetup.",
   "python.",
   "logs.",
   "ocr.",
@@ -110,7 +111,8 @@ const onPrefixes = [
   "textprocess-",
   "texthook.",
   "speech-recognition.",
-  "scene-switcher."
+  "scene-switcher.",
+  "pcSetup."
 ];
 
 function isValidChannelName(channel: string): boolean {

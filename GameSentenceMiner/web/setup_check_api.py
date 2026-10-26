@@ -594,9 +594,10 @@ def register_setup_check_routes(app):
     @app.route("/api/setup-check", methods=["GET"])
     def setup_check_api():
         from GameSentenceMiner.util import yomitan_sync
+        from GameSentenceMiner.web import pc_setup_checks
 
         result = run_checks(
             run_ai_test=_truthy(request.args.get("ai_test")),
-            extra_checks=[yomitan_sync.setup_checks],
+            extra_checks=[yomitan_sync.setup_checks, pc_setup_checks.setup_checks],
         )
         return jsonify(result), 200

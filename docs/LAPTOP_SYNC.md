@@ -12,7 +12,7 @@ Drossel integration: **reading counts in Drossel**.
 | Sync relay | `sync-relay/`: Cloudflare Worker for GSM's built-in end-to-end encrypted sync (relay-v2). Lines, edits, deletions and opt-in settings groups. | Built and tested; owner deploys once (README) |
 | Private builds | `npm run release:private`: installer with the fork's backend wheel and `distribution: private`; never takes upstream installers (GitHub) or backends (PyPI). | Built; full build verified (2026.1008.1, 377 MB) |
 | Private updates | The installed app reads `latest.json` in the releases folder (default `OneDrive\GSM releases`), checks the installer's sha512, installs silently and restarts. | Built, tested |
-| More settings sync | Hotkeys, overlay and wizard choices beyond upstream's three groups (languages, Anki fields, text processing); paths and API keys stay per PC. | Next |
+| More settings sync | Three more opt-in groups in the sync dialog: Hotkeys (GSM, OCR, overlay), Overlay (look, live stats, gamepad, overlay OCR) and Capture (per-game hook/OCR mode, auto-launch, OCR engines). Paths, ports, monitors and API keys stay per PC. | Built, tested; owner ticks the boxes on both PCs |
 | Drossel | Each GSM reading session becomes a Drossel "JP Immersion" session named after the title, published to the Drossel relay as its own device (Settings → Advanced → Drossel…). | Built, tested; owner turns it on |
 | Laptop checklist | Luna, OBS, Anki + AnkiConnect, Firefox (Yomitan import, GSM Connect `.xpi`, asbplayer settings). | Next |
 

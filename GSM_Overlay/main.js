@@ -43,6 +43,7 @@ const {
   isNumpadAccelerator,
   shouldClaimNumpadHotkeys,
 } = require('./numpad_hotkey_gate');
+const { applySyncedOverlaySettings } = require('./synced_settings');
 const {
   isEffectiveInputServerHotkeyRouting,
   isWaylandSession,
@@ -2666,7 +2667,32 @@ function handleOverlayWebSocketControlMessage(type, data) {
     return true;
   }
 
+  if (message.type === "gsm-synced-overlay-settings") {
+    handleSyncedOverlaySettings(message.settings);
+    return true;
+  }
+
   return false;
+}
+
+// Set once the settings IPC handlers are registered.
+let applySyncedOverlaySettingChange = null;
+
+function handleSyncedOverlaySettings(settings) {
+  if (!applySyncedOverlaySettingChange) return;
+  const applied = applySyncedOverlaySettings(
+    settings,
+    DEFAULT_USER_SETTINGS,
+    applySyncedOverlaySettingChange,
+    GSM_OWNED_OVERLAY_SETTING_KEYS
+  );
+  if (applied.length && settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.webContents.send(
+      "settings-updated",
+      Object.fromEntries(applied.map((key) => [key, userSettings[key]]))
+    );
+  }
+  console.log(`[SyncedSettings] Applied ${applied.length} overlay settings from device sync.`);
 }
 
 function requestGSMProfileState(reason = "periodic", options = {}) {
@@ -8316,7 +8342,7 @@ async function startOverlayAppImpl() {
     }
   });
 
-  ipcMain.on("setting-changed", (event, { key, value }) => {
+  const handleOverlaySettingChanged = (event, { key, value }) => {
     if (key === 'dictionaryReaderSelection') {
       if (settingsWindow && event.sender === settingsWindow.webContents) void changeDictionaryReader(value);
       return;
@@ -8677,7 +8703,9 @@ async function startOverlayAppImpl() {
     }
     saveSettings();
     updateTrayMenu();
-  });
+  };
+  ipcMain.on("setting-changed", handleOverlaySettingChanged);
+  applySyncedOverlaySettingChange = (key, value) => handleOverlaySettingChanged({ sender: null }, { key, value });
 
   ipcMain.on("overlay-select-ocr-area", () => {
     if (backend) {

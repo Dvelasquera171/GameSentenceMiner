@@ -32,12 +32,14 @@ def test_pairing_preferences_survive_settings_save(monkeypatch):
         dialog.enabled.setChecked(True)
         dialog.url.setText("https://relay.example.test")
         dialog.token.setText("test-relay-token")
+        assert {"hotkeys", "overlay", "capture"} <= set(dialog.groups)
         dialog.groups["language"].setChecked(True)
+        dialog.groups["hotkeys"].setChecked(True)
         assert dialog._save()
         assert window.save_settings(show_indicator=False)
         saved = configuration.Config.load().get_config().advanced
         assert saved.cloud_sync_key == pairing
-        assert saved.cloud_sync_settings_groups == ["language"]
+        assert saved.cloud_sync_settings_groups == ["language", "hotkeys"]
         assert saved.cloud_sync_enabled is True
         assert saved.cloud_sync_protocol == "relay-v2"
         if os.getenv("GSM_SYNC_UI_SCREENSHOT"):

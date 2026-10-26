@@ -46,3 +46,38 @@ def test_missing_pairing_key_never_falls_back_to_plaintext(monkeypatch):
         service.requests, "post", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("plaintext upload"))
     )
     assert service.CloudSyncService().sync_once(manual=True)["status"] == "skipped"
+
+
+def test_relay_client_carries_hotkeys_overlay_and_capture_settings(monkeypatch, tmp_path):
+    import json
+
+    from GameSentenceMiner.util.cloud_sync import external_settings
+
+    config = configure(monkeypatch)
+    monkeypatch.setattr(config, "save", lambda: None)
+    electron, overlay = tmp_path / "electron.json", tmp_path / "overlay.json"
+    electron.write_text(json.dumps({"OCR": {"manualOcrHotkey": "num1"}, "ankiPath": "C:/anki.exe"}), "utf-8")
+    overlay.write_text(json.dumps({"fontSize": 44, "gamepadJpdbApiKey": "secret"}), "utf-8")
+    monkeypatch.setattr(external_settings, "_electron_path", lambda: str(electron))
+    monkeypatch.setattr(external_settings, "overlay_settings_path", lambda: str(overlay))
+    pushed = []
+    monkeypatch.setattr(service.CloudSyncService, "_push_overlay_config", staticmethod(pushed.append))
+    advanced = config.get_config().advanced
+    advanced.cloud_sync_enabled = True
+    advanced.cloud_sync_key = new_sync_key()
+    advanced.cloud_sync_api_url = "https://relay.example.test"
+    advanced.cloud_sync_api_token = "token"
+    advanced.cloud_sync_settings_groups = ["hotkeys", "overlay", "capture"]
+    sync = service.CloudSyncService()
+    client = sync._relay_client(sync._load_runtime_config())
+
+    current = client.settings_provider()
+    assert current["electron.OCR.manualOcrHotkey"] == "num1"
+    assert current["overlay_app.fontSize"] == 44
+    assert "secret" not in json.dumps(current) and "anki.exe" not in json.dumps(current)
+
+    client.settings_apply({"hotkeys.play_latest_audio": "num3", "overlay.periodic": True, "overlay_app.fontSize": 50})
+    assert config.get_config().hotkeys.play_latest_audio == "num3"
+    assert config.get_config().overlay.periodic is True
+    assert json.loads(overlay.read_text("utf-8")) == {"fontSize": 50, "gamepadJpdbApiKey": "secret"}
+    assert len(pushed) == 1

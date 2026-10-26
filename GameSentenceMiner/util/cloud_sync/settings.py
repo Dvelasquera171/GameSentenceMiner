@@ -5,6 +5,8 @@ import dataclasses
 import json
 from functools import lru_cache
 
+from GameSentenceMiner.util.cloud_sync import external_settings
+
 LANGUAGE_FIELDS = ("native_language", "target_language")
 ANKI_FIELDS = (
     "sentence",
@@ -37,10 +39,59 @@ TEXT_FIELDS = (
     "unicode_normalize",
     "unicode_normalize_config",
 )
+# numpad_layout_applied is a one-time local migration flag, so it stays per PC.
+HOTKEY_FIELDS = (
+    "open_utility",
+    "play_latest_audio",
+    "play_latest_audio_gamepad",
+    "mute_target_window",
+    "mute_target_window_gamepad",
+    "unmute_target_window_on_focus",
+    "manual_overlay_scan",
+    "manual_overlay_scan_gamepad",
+    "copy_game_screenshot",
+    "copy_game_screenshot_gamepad",
+    "process_pause",
+    "process_pause_gamepad",
+    "pause_text_intake",
+    "pause_text_intake_gamepad",
+    "relay_outputs_when_text_intake_paused",
+)
+# Monitor choice and websocket port depend on the PC.
+OVERLAY_FIELDS = (
+    "engine_v2",
+    "periodic",
+    "periodic_interval",
+    "periodic_ratio",
+    "scan_on_mouse_move",
+    "scan_on_overlay_activation",
+    "text_appears_instantly",
+    "adaptive_ocr_retries",
+    "base_scale",
+    "inject_scanned_lines",
+    "minimum_character_size",
+    "use_overlay_area_config",
+    "ocr_area_config_include_primary_areas",
+    "ocr_area_config_include_secondary_areas",
+    "ocr_area_config_use_exclusion_zones",
+    "use_ocr_result_v2",
+    "supplement_ocr_result_with_overlay",
+    "last_sent_ocr_presence_check",
+    "last_sent_ocr_presence_remove_notation",
+    "last_sent_ocr_presence_invalidate_lookups",
+    "check_previous_lines_for_recycled_indicator",
+    "ocr_full_screen_instead_of_obs",
+    "use_text_filtering",
+    "manual_mode_desktop_background",
+)
+# Profile keys only; electron.* and overlay_app.* keys live in external_settings.
 GROUPS = {
     "language": tuple(f"general.{name}" for name in LANGUAGE_FIELDS),
     "anki": tuple(f"anki.{name}" for name in ANKI_FIELDS),
     "text_processing": tuple(f"text_processing.{name}" for name in TEXT_FIELDS),
+    "hotkeys": tuple(f"hotkeys.{name}" for name in HOTKEY_FIELDS),
+    "overlay": tuple(f"overlay.{name}" for name in OVERLAY_FIELDS),
+    "capture": (),
 }
 
 
@@ -73,7 +124,7 @@ def _validate_shape(value, template):
             raise ValueError("Invalid synced settings list.")
         for item in value:
             _validate_shape(item, template[0] if template else "")
-    elif type(value) is not type(template):
+    elif type(value) is not type(template) and not (type(template) is float and type(value) is int):
         raise ValueError("Invalid synced setting type.")
     elif isinstance(value, str) and len(value) > 20_000:
         raise ValueError("Synced setting is too long.")
@@ -91,6 +142,13 @@ def _templates():
 
 
 def validate_setting(key, value):
+    if external_settings.is_external_key(key):
+        if key not in external_settings.TEMPLATES:
+            raise ValueError(f"Setting is not portable: {key}")
+        external_settings.validate_external_setting(key, value)
+        if len(json.dumps(value, ensure_ascii=False).encode("utf-8")) > 100_000:
+            raise ValueError("Synced setting exceeds the size limit.")
+        return
     templates = _templates()
     if key not in templates:
         raise ValueError(f"Setting is not portable: {key}")
@@ -109,6 +167,8 @@ def validate_setting(key, value):
 
 def apply_portable_settings(profile, values, groups):
     allowed = {key for group in groups for key in GROUPS.get(group, ())}
+    if any(external_settings.is_external_key(key) for key in values):
+        raise ValueError("Use apply_device_settings for settings stored outside the GSM profile.")
     for key, value in values.items():
         if key not in allowed:
             raise ValueError(f"Setting is not enabled for sync: {key}")
@@ -136,3 +196,39 @@ def preserve_synced_settings(baseline, edited, latest, groups):
     incoming = export_portable_settings(latest, groups)
     updates = {key: value for key, value in incoming.items() if current[key] == before[key] and value != current[key]}
     apply_portable_settings(edited, updates, groups)
+
+
+def export_device_settings(profile, groups, electron_path=None, overlay_path=None):
+    """Everything selected for sync on this PC: the profile keys plus the Electron and overlay app keys."""
+    result = export_portable_settings(profile, groups)
+    for group in groups:
+        keys = external_settings.group_keys(group)
+        result.update(
+            external_settings.export_electron(
+                [key for key in keys if key.startswith(external_settings.ELECTRON_PREFIX)], electron_path
+            )
+        )
+        result.update(
+            external_settings.export_overlay_app(
+                [key for key in keys if key.startswith(external_settings.OVERLAY_APP_PREFIX)], overlay_path
+            )
+        )
+    return result
+
+
+def apply_device_settings(profile, values, groups, electron_path=None, overlay_path=None, notify_overlay=True):
+    """Validate everything first, then write the profile, the Electron store and the overlay app settings."""
+    allowed = {key for group in groups for key in (*GROUPS.get(group, ()), *external_settings.group_keys(group))}
+    for key, value in values.items():
+        if key not in allowed:
+            raise ValueError(f"Setting is not enabled for sync: {key}")
+        validate_setting(key, value)
+    profile_values = {key: value for key, value in values.items() if not external_settings.is_external_key(key)}
+    electron_values = {key: value for key, value in values.items() if key.startswith(external_settings.ELECTRON_PREFIX)}
+    overlay_values = {
+        key: value for key, value in values.items() if key.startswith(external_settings.OVERLAY_APP_PREFIX)
+    }
+    if profile_values:
+        apply_portable_settings(profile, profile_values, groups)
+    external_settings.apply_electron(electron_values, electron_path)
+    external_settings.apply_overlay_app(overlay_values, overlay_path, notify=notify_overlay)

@@ -13,7 +13,7 @@ export type WingetPackage = keyof typeof WINGET_PACKAGES;
 export const SETTINGS_TABS = ['advanced', 'ai', 'anki'] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
-export const GSM_CONNECT_XPI = 'GSM-Connect-0.1.0.xpi';
+export const GSM_CONNECT_XPI = 'GSM-Connect-0.1.1.xpi';
 export const YOMITAN_AMO_URL = 'https://addons.mozilla.org/firefox/addon/yomitan/';
 export const LUNA_RELEASE = { owner: 'HIllya51', repo: 'LunaTranslator', asset: /^LunaTranslator_x64\.zip$/i };
 export const LUNA_EXE = 'LunaTranslator.exe';

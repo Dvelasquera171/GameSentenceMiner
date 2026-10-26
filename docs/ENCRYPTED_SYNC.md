@@ -59,15 +59,28 @@ language, timestamp, Anki note IDs and modification time. Images, audio, video,
 machine-specific media paths, derived game links and translations are not
 transferred. Existing local media fields survive incoming line updates.
 
-Settings sync is off by default. The dialog can opt into three independent
-groups for the **Default profile**:
+Settings sync is off by default. The dialog can opt into independent groups
+for the **Default profile**:
 
 - Native and target language.
 - Anki field names and their enabled/overwrite/append preferences.
 - Text-processing options, processor order and replacement rules.
+- *(this fork)* Hotkeys: GSM hotkeys (`hotkeys.*`), OCR hotkeys from the Electron
+  store (`electron.OCR.*Hotkey/*Gamepad`) and overlay hotkeys (`overlay_app.*Hotkey`).
+- *(this fork)* Overlay: the GSM-owned overlay OCR options (`overlay.*`) and the
+  overlay app's look, live stats, furigana and gamepad buttons (`overlay_app.*`).
+- *(this fork)* Capture: per-game hook/OCR mode, overlay and launch delay
+  (`electron.sceneLaunchProfiles`, matched by OBS scene name), auto-launch
+  switches and OCR engine choices (`electron.*`).
 
-Credentials, API URLs/keys, paths, ports, OBS/capture devices, hotkeys, sync
-configuration, overlay geometry and named profiles stay local. The allowlist is
+The fork's groups reuse the same `kind: "setting"` records with new ids; each
+record is still one value. Clients without these ids reject them, so every
+paired PC needs a build that knows them before a fork group is ticked.
+
+Credentials, API URLs/keys, paths, ports, monitors, OBS/capture devices, scene
+ids, agent scripts and game executables, one-time migration flags
+(`numpad_layout_applied`, `ocrNumpadHotkeysApplied`, `numpadHotkeysApplied`),
+sync configuration, overlay geometry and named profiles stay local. The allowlist is
 explicit, so adding a new configuration field does not automatically upload it.
 Incoming values are checked against the allowlist and type/size constraints.
 Opting out removes unsent preferences from the outbox and excludes them from

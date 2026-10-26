@@ -59,13 +59,17 @@ class SyncSettingsDialog(QDialog):
             ("language", "Native and target languages"),
             ("anki", "Anki field mappings"),
             ("text_processing", "Text processing and replacement rules"),
+            ("hotkeys", "Hotkeys (GSM, OCR and overlay, including the numpad layout)"),
+            ("overlay", "Overlay look, live stats, gamepad and overlay OCR options"),
+            ("capture", "Capture choices: per-game hook/OCR mode, auto-launch options and OCR engines"),
         ):
             checkbox = QCheckBox(label)
             checkbox.setChecked(group in cfg.cloud_sync_settings_groups)
             self.groups[group] = checkbox
             layout.addRow(checkbox)
         exclusions = QLabel(
-            "Passwords, API keys, paths, ports, capture devices and named profiles stay on this device."
+            "Passwords, API keys, paths, ports, monitors, capture devices and named profiles stay on this device. "
+            "Every paired PC needs this GSM version before you tick the hotkeys, overlay or capture boxes."
         )
         exclusions.setWordWrap(True)
         layout.addRow(exclusions)

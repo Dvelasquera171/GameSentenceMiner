@@ -11,6 +11,7 @@ import { registerSteamIPC } from '../ui/steam.js';
 import { registerGameLaunchIPC } from '../ui/game_launch.js';
 import { registerOBSIPC } from '../ui/obs.js';
 import { registerAnkiBeaconIPC } from '../ui/anki_beacon.js';
+import { registerPcSetupIPC } from '../ui/pc_setup.js';
 import { registerYuzuIPC } from '../ui/yuzu.js';
 import { registerVNIPC } from '../ui/vn.js';
 import { registerTextHookIPC } from '../ui/texthook.js';
@@ -117,6 +118,7 @@ export function registerMainIPC(deps: MainIPCDependencies): void {
     registerPythonIPC();
     registerStateIPC();
     registerAnkiBeaconIPC();
+    registerPcSetupIPC();
     registerTextHookIPC();
     registerTextProcessIPC();
     registerWindowsSpeechRecognitionIPC();

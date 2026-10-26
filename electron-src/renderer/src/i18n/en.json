@@ -291,6 +291,149 @@
       }
     }
   },
+  "pcSetup": {
+    "open": "Set up this PC: Anki, Firefox, LunaTranslator, sync",
+    "openShort": "Set up PC",
+    "close": "Close (finish later)",
+    "done": "Finish",
+    "skipStep": "Skip for now →",
+    "working": "Working…",
+    "checking": "Checking…",
+    "recheck": "Re-check now",
+    "autoRecheck": "Checks also refresh by themselves every few seconds.",
+    "backendDown": "GSM's backend is not answering yet, so the checks cannot run. Wait until GSM has finished starting; the checks retry by themselves.",
+    "checkNames": {
+      "anki_installed": "Anki installed",
+      "ankiconnect_addon": "AnkiConnect add-on installed",
+      "ankiconnect": "AnkiConnect",
+      "lapis_note_type": "Note type Lapis",
+      "mining_deck": "Deck \"General Mining\"",
+      "anki_note_type": "Note type and fields",
+      "firefox_installed": "Firefox installed",
+      "firefox_gsm_connect": "Firefox: GSM Connect add-on",
+      "firefox_yomitan": "Firefox: Yomitan add-on",
+      "yomitan_settings": "Yomitan settings imported",
+      "yomitan_dictionaries": "Yomitan dictionaries imported",
+      "luna_installed": "LunaTranslator installed",
+      "luna_config": "LunaTranslator standard config",
+      "device_sync": "Encrypted device sync",
+      "ai_configured": "AI configured"
+    },
+    "actions": {
+      "wingetAnki": "Install Anki (winget)",
+      "ankiDownload": "Open Anki download page",
+      "openAnki": "Open Anki",
+      "copyAddonCode": "Copy add-on code",
+      "openAnkiSettings": "Open GSM Settings → Anki",
+      "wingetFirefox": "Install Firefox (winget)",
+      "firefoxDownload": "Open Firefox download page",
+      "installGsmConnect": "Install GSM Connect in Firefox",
+      "installYomitan": "Open Yomitan in Firefox",
+      "openYomitanFolder": "Open the Yomitan export folder",
+      "installLuna": "Download and set up LunaTranslator",
+      "chooseLuna": "Use an existing LunaTranslator.exe",
+      "applyLunaConfig": "Apply standard config",
+      "copyRelayUrl": "Copy relay URL",
+      "openSyncSettings": "Open GSM Settings → Advanced",
+      "openAiSettings": "Open GSM Settings → AI",
+      "openSetupCheck": "Open the full setup check page"
+    },
+    "notice": {
+      "wingetRunning": "Installing with winget. Windows may ask for permission; click Yes. This can take a few minutes.",
+      "wingetDone": "winget finished. The check below updates in a moment.",
+      "copied": "Copied: {value}",
+      "settingsOpened": "GSM Settings opened. Follow the steps above there, then come back to this window.",
+      "firefoxPrompt": "Firefox opened. Click Add (or Add to Firefox) when Firefox asks.",
+      "folderOpened": "Opened {path}",
+      "lunaInstalled": "LunaTranslator is set up at {path} with the standard config.",
+      "lunaChosen": "GSM will use {path}. Now press Apply standard config.",
+      "lunaConfigApplied": "Standard config applied (a backup of the old config was kept next to it)."
+    },
+    "errors": {
+      "generic": "That did not work: {error}",
+      "winget-missing": "winget is not available on this PC. Use the download page button instead.",
+      "firefox-missing": "Firefox is not installed yet. Install it first (button above), then try again.",
+      "anki-missing": "Anki is not installed yet. Install it first (previous screen).",
+      "luna-missing": "LunaTranslator is not set up yet. Download it or choose its .exe first.",
+      "luna-running": "LunaTranslator is running. Close it completely (also from the tray), then try again.",
+      "luna-asset-missing": "The LunaTranslator download was not found on GitHub. Download it by hand from github.com/HIllya51/LunaTranslator/releases."
+    },
+    "welcome": {
+      "title": "Set up this PC",
+      "description": "GSM installed Python, OBS and ffmpeg for you. This guide sets up the rest, one screen each, and checks that every piece really works. You can close it at any time and reopen it with the \"Set up PC\" button at the top of GSM."
+    },
+    "anki": {
+      "title": "Anki",
+      "description": "Anki stores your cards. GSM can install it for you.",
+      "step1": "Click \"Install Anki (winget)\". If that is not available, use the download page and run the installer with its defaults.",
+      "step2": "Open Anki once and answer its first-start questions (language, profile).",
+      "step3": "Sign in to AnkiWeb in Anki (Sync button, top right) so your existing cards come over from the other PC."
+    },
+    "ankiconnect": {
+      "title": "AnkiConnect add-on",
+      "description": "AnkiConnect lets GSM and Yomitan add cards to Anki. It installs from inside Anki.",
+      "step1": "Click \"Copy add-on code\" (copies {code}).",
+      "step2": "In Anki: Tools → Add-ons → Get Add-ons…",
+      "step3": "Paste the code ({code}) and click OK.",
+      "step4": "Close Anki completely and open it again.",
+      "step5": "Leave Anki open; both checks below turn green."
+    },
+    "lapis": {
+      "title": "Lapis cards and the mining deck",
+      "description": "Your cards use the Lapis note type and go to the deck \"General Mining\". This screen only looks; it never changes anything in Anki.",
+      "step1": "In Anki, click Sync (top right). Your Lapis note type and General Mining deck come from AnkiWeb.",
+      "step2": "If they are still missing, sync on the other PC first, then sync here again.",
+      "step3": "Open GSM Settings → Anki, choose Lapis as the note type and press Refresh Fields.",
+      "step4": "Wait for the checks below to turn green."
+    },
+    "firefox": {
+      "title": "Firefox and its add-ons",
+      "description": "You read and look up words in Firefox. It needs two add-ons: GSM Connect (comes with GSM) and Yomitan.",
+      "step1": "Click \"Install Firefox (winget)\", then open Firefox once and close its welcome tabs.",
+      "step2": "Click \"Install GSM Connect in Firefox\". Firefox asks to add GSM Connect: click Add, then Okay.",
+      "step3": "Click \"Open Yomitan in Firefox\", then Add to Firefox → Add.",
+      "step4": "Yomitan opens a welcome page; you can close it. The checks below turn green within a few seconds."
+    },
+    "yomitan": {
+      "title": "Yomitan settings and dictionaries",
+      "description": "Bring your Yomitan settings and dictionaries over from the other PC with two imports. Firefox cannot be controlled from outside, so these clicks are yours.",
+      "step1": "Click \"Open the Yomitan export folder\". It should hold a yomitan-settings …json file and a dictionary collection file. If it is empty, copy both files from the same folder on the other PC (for example through OneDrive).",
+      "step2": "In Firefox, click the Yomitan icon (top right) → the gear icon (Settings).",
+      "step3": "Scroll to Backup → Import Settings → choose the yomitan-settings file from that folder.",
+      "step4": "In the same Backup section → Import Dictionary Collection → choose the dictionary collection file. It takes a few minutes; keep the tab open until it says it is done.",
+      "step5": "Close the settings tab.",
+      "step6": "The checks below turn green. If the settings check stays yellow, mine one word from the texthooker to confirm."
+    },
+    "luna": {
+      "title": "LunaTranslator",
+      "description": "LunaTranslator hooks the game's text and sends it to GSM. GSM downloads it and gives it your standard settings: text hooking only, WebSocket on, port 2333.",
+      "step1": "Click \"Download and set up LunaTranslator\" (about 65 MB). If you already have it, use \"Use an existing LunaTranslator.exe\" instead.",
+      "step2": "If LunaTranslator is running, close it first (also from the tray).",
+      "step3": "Click \"Apply standard config\" if the config check is not green.",
+      "step4": "Start LunaTranslator once; if Windows asks about the firewall, allow private networks."
+    },
+    "sync": {
+      "title": "Encrypted device sync",
+      "description": "Sync brings your reading history and chosen settings from the other PC. You type the secrets yourself; this guide never sees or stores them.",
+      "step1": "Click \"Copy relay URL\" ({relay}).",
+      "step2": "Click \"Open GSM Settings → Advanced\", then \"Encrypted device sync…\".",
+      "step3": "Paste the relay URL. Type the access token and the pairing key from your password manager (the same ones as on the other PC).",
+      "step4": "Tick Enable, choose the same settings groups as on the other PC, and Save.",
+      "step5": "Click Sync now. The check below turns green after the first successful sync."
+    },
+    "ai": {
+      "title": "AI API key",
+      "description": "The AI key is typed on each PC. It is never synced or bundled.",
+      "step1": "Click \"Open GSM Settings → AI\".",
+      "step2": "Paste your API key from your password manager (provider, URL and model may already be there from sync).",
+      "step3": "Save. The check below turns green."
+    },
+    "finish": {
+      "title": "All set",
+      "description": "The full setup check page shows every part of GSM at once: text source, Anki, AI, OBS and everything from this guide. Open it any time to see what still needs attention.",
+      "summary": "{done} of {total} screens are fully green."
+    }
+  },
   "wizard": {
     "skip": "Skip Setup",
     "back": "← Back",

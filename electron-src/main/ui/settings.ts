@@ -295,7 +295,7 @@ function inferTextractorBaseDirectory(executablePath: string): string {
     return executableDirectory;
 }
 
-async function fetchLatestGitHubRelease(owner: string, repo: string): Promise<GitHubReleaseResponse> {
+export async function fetchLatestGitHubRelease(owner: string, repo: string): Promise<GitHubReleaseResponse> {
     const response = await axios.get<GitHubReleaseResponse>(
         `https://api.github.com/repos/${owner}/${repo}/releases/latest`,
         {
@@ -311,7 +311,7 @@ async function fetchLatestGitHubRelease(owner: string, repo: string): Promise<Gi
     return response.data;
 }
 
-function pickReleaseAsset(
+export function pickReleaseAsset(
     release: GitHubReleaseResponse,
     matcher: RegExp,
 ): { name: string; downloadUrl: string } | null {
@@ -393,7 +393,7 @@ function getRequestedBackupCategories(payload: unknown): SettingsBackupCategoryI
     );
 }
 
-async function downloadZipFile(
+export async function downloadZipFile(
     downloadUrl: string,
     destinationZipPath: string,
     onProgress?: (payload: { downloadedBytes: number; totalBytes?: number }) => void

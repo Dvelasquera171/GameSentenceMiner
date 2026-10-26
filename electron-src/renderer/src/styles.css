@@ -1723,6 +1723,79 @@ button:disabled {
   background: var(--gsm-success, #5a8a4a);
 }
 
+/* ===== PC setup wizard ===== */
+.pc-setup-card {
+  width: 720px;
+}
+
+.wizard-progress button.wizard-progress-dot {
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.wizard-progress-dot.done {
+  box-shadow: 0 0 0 2px var(--gsm-success-text, #8cc265);
+}
+
+.pc-setup-steps {
+  margin: 0 0 14px;
+  padding-left: 22px;
+  color: var(--gsm-text-secondary, #ccc);
+  line-height: 1.6;
+}
+
+.pc-setup-steps li {
+  margin-bottom: 6px;
+}
+
+.pc-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 10px;
+}
+
+.pc-setup-actions .wizard-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.pc-setup-notice {
+  margin: 4px 0 8px;
+  color: var(--gsm-text-primary, #eee);
+  font-size: 13px;
+}
+
+.pc-setup-fix {
+  margin-top: 6px !important;
+  color: var(--gsm-warning-text, #e0b85c) !important;
+}
+
+.pc-setup-banner {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--gsm-danger-border, #7a3a3a);
+  color: var(--gsm-text-secondary, #ccc);
+  font-size: 13px;
+}
+
+.pc-setup-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--gsm-success, #6a9955);
+  cursor: pointer;
+  font-size: inherit;
+}
+
+.icon-link.pc-setup-open {
+  font-size: 13px;
+  color: var(--gsm-text-secondary, #aaa);
+  white-space: nowrap;
+}
+
 /* ===== Text Capture Wizard ===== */
 .capture-wizard-overlay {
   position: fixed;

@@ -155,3 +155,6 @@ electron-src/assets/prerelease.json
 /.tmp_capstone
 /native/gsm-ocr/target
 /native/gsm-ocr/bin
+
+# web-ext signing cache (per upload, not source)
+gsm_connect/.amo-upload-uuid

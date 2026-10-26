@@ -2,7 +2,6 @@ import asyncio
 import atexit
 import json
 import os
-import re
 import threading
 import time
 import uuid
@@ -47,6 +46,7 @@ from GameSentenceMiner.util.platform.notification import (
 )
 from GameSentenceMiner.util.platform.windows_clipboard import WindowsClipboardListener
 from GameSentenceMiner.util.stats.live_stats import live_stats_tracker
+from GameSentenceMiner.util.text_language import is_target_language_text, target_language
 from GameSentenceMiner.util.text_log import (
     GameLine,
     TextSource,
@@ -410,19 +410,8 @@ def should_pause_clipboard_for_other_source() -> bool:
 # ---------------------------------------------------------------------------
 
 
-# Scripts a line in these target languages contains; anything copied without them (URLs, paths,
-# keys, file names) is not a game line.
-_TARGET_SCRIPTS = {
-    "ja": re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]"),
-    "zh": re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]"),
-    "ko": re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]"),
-}
-
-
 def clipboard_text_is_a_line(text: str) -> bool:
-    language = str(getattr(get_config().general, "target_language", "") or "").lower().split("-")[0]
-    script = _TARGET_SCRIPTS.get(language)
-    return script is None or bool(script.search(text or ""))
+    return is_target_language_text(text, target_language(get_config()))
 
 
 async def monitor_clipboard():

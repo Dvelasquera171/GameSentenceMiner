@@ -71,13 +71,14 @@ async function handleLines(message, sender) {
   await saveTabs();
 
   if (cache.settings.paused || cache.settings.disabledHosts.includes(info.host)) return { queued: false };
-  const lines = message.lines.map((line) => ({
+  const lines = message.lines.filter((line) => core.isJapaneseLine(line.text)).map((line) => ({
     text: line.text,
     captured_at: line.captured_at,
     title: info.title,
     source: message.site,
     url,
   }));
+  if (!lines.length) return { queued: false };
   cache.queue = core.enqueue(cache.queue, lines);
   await saveQueue();
   void flush();
@@ -213,6 +214,12 @@ async function handleMessage(message, sender) {
     case "ask-ai":
       await openAskAi();
       return {};
+    case "clear-queue":
+      await load();
+      cache.queue = [];
+      await saveQueue();
+      await updateBadge();
+      return popupState(message.tabId);
     default:
       return {};
   }

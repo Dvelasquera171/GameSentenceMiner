@@ -157,3 +157,18 @@ test("Ask AI sends waiting lines first, then opens GSM's Ask page", async () => 
   assert.ok(order.includes("/api/connect/lines"));
   assert.equal(bg.hooks.window.url, "http://127.0.0.1:7275/ask");
 });
+
+test("non-Japanese captions are not queued, and the popup can clear the queue", async () => {
+  const bg = loadBackground({ gsm: () => offline() });
+  await settle();
+  const lines = (...texts) => ({ type: "lines", site: "youtube", title: "動画", groupEpisodes: false, lines: texts.map((text) => ({ text, captured_at: "t" })) });
+
+  await bg.send(lines("There's something you guys have been wanting.", "今日はいい天気"), { tab: { id: 3, url: "https://www.youtube.com/watch?v=a" } });
+  await bg.send(lines("Okay."), { tab: { id: 3, url: "https://www.youtube.com/watch?v=a" } });
+  await settle();
+  assert.deepEqual(bg.local.queue.map((line) => line.text), ["今日はいい天気"]);
+
+  const state = await bg.send({ type: "clear-queue", tabId: 3 });
+  assert.equal(state.queued, 0);
+  assert.deepEqual(bg.local.queue, []);
+});

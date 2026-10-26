@@ -37,6 +37,10 @@
   </section>
 
   <section>
+    <p id="queue-row" class="row" hidden>
+      <span id="queue-text" class="muted"></span>
+      <button id="clear-queue" type="button" class="secondary">Clear waiting lines</button>
+    </p>
     <label class="check">
       <input id="paused" type="checkbox" />
       <span>Pause everywhere</span>
@@ -44,7 +48,7 @@
     <details>
       <summary>Help and settings</summary>
       <ul class="help">
-        <li><strong>YouTube:</strong> turn on Japanese captions (CC).</li>
+        <li><strong>YouTube:</strong> turn on Japanese captions (CC). Only the video you are watching is read, and only Japanese lines are sent.</li>
         <li><strong>Anime:</strong> load subtitles in asbplayer or Manatan. With two subtitle files in asbplayer, the first one is sent.</li>
         <li><strong>Manga:</strong> read in Manatan (or a mokuro page); each bubble is sent once when its page is on screen.</li>
         <li>GSM does not have to be running: lines wait here and arrive with their original times when GSM starts.</li>

@@ -55,6 +55,9 @@ function render(next) {
     $("host-toggle").hidden = true;
   }
 
+  $("queue-row").hidden = !state.queued;
+  $("queue-text").textContent = `${state.queued || 0} lines waiting for GSM`;
+
   $("paused").checked = Boolean(state.settings.paused);
   if (document.activeElement !== $("port")) $("port").value = state.settings.port;
   $("track").value = String(state.settings.asbplayerTrack || "0");
@@ -80,6 +83,10 @@ $("port").addEventListener("change", async (event) => {
 });
 $("track").addEventListener("change", async (event) => {
   render(await request({ type: "set-settings", settings: { asbplayerTrack: event.target.value } }));
+});
+$("clear-queue").addEventListener("click", async () => {
+  if (!window.confirm(`Delete the ${state.queued} lines waiting for GSM? They will not be sent.`)) return;
+  render(await request({ type: "clear-queue" }));
 });
 $("ask-ai").addEventListener("click", async () => {
   await request({ type: "ask-ai" });

@@ -8392,3 +8392,42 @@ button.danger:hover:not(:disabled) {
   font-size: 0.78rem;
   opacity: 0.8;
 }
+
+/* Home → Hotkeys: every hotkey in one table. */
+.home-hotkeys-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.home-hotkeys-table th,
+.home-hotkeys-table td {
+  padding: 4px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--gsm-surface-2, #3a3a3a);
+}
+
+.home-hotkeys-table th {
+  color: var(--gsm-text-secondary, #a0a0a0);
+  font-weight: 600;
+}
+
+.home-hotkeys-table kbd {
+  display: inline-block;
+  min-width: 44px;
+  padding: 1px 6px;
+  border: 1px solid var(--gsm-surface-2, #3a3a3a);
+  border-radius: 4px;
+  background: var(--gsm-surface-2, #2a2a2a);
+  color: var(--gsm-text-primary, #e0e0e0);
+  font-family: inherit;
+  font-size: 0.78rem;
+  text-align: center;
+}
+
+.home-hotkeys-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}

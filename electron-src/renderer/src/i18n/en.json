@@ -1,5 +1,51 @@
 {
   "home": {
+    "hotkeys": {
+      "title": "Hotkeys",
+      "intro": "Every hotkey GSM, its OCR and the overlay use, in one list. Each is changed in the screen that owns it.",
+      "loading": "Loading hotkeys…",
+      "none": "No hotkeys are set.",
+      "columnKey": "Key",
+      "columnAction": "What it does",
+      "columnWhere": "Changed in",
+      "changeGsm": "Change GSM hotkeys",
+      "changeOcr": "Change OCR hotkeys",
+      "changeOverlay": "Change overlay hotkeys",
+      "overlayNotRunning": "The overlay is not running. Start it (Home → Overlay) to open its settings.",
+      "numlockNote": "Numpad keys need NumLock on. Overlay keys only work while the game or an overlay window is in front.",
+      "source": {
+        "gsm": "GSM settings → Hotkeys",
+        "ocr": "OCR tab",
+        "overlay": "Overlay settings"
+      },
+      "action": {
+        "replayAudio": "Replay the last voice line",
+        "pauseText": "Pause text capture",
+        "copyScreenshot": "Copy a game screenshot",
+        "openUtility": "Open the utility window",
+        "overlayScan": "Scan the screen for the overlay",
+        "muteGame": "Mute the game",
+        "pauseGame": "Pause the game",
+        "ocrArea": "OCR the dialogue area once",
+        "ocrBox": "OCR: draw a box",
+        "ocrWindow": "OCR the whole window",
+        "ocrMenu": "OCR menu areas",
+        "ocrAddArea": "Add an OCR area",
+        "ocrPause": "Pause OCR",
+        "askAi": "Ask AI about the current line",
+        "textFeed": "Text Feed",
+        "overlayBox": "Show or hide the overlay box",
+        "translate": "Translate",
+        "furigana": "Furigana",
+        "session": "Start or end a reading session",
+        "overlaySettings": "Overlay settings",
+        "yomitanSettings": "Yomitan settings",
+        "liveStats": "Live stats",
+        "overlayShow": "Show the overlay",
+        "overlayMinimize": "Minimize the overlay",
+        "gamepadKeyboard": "Gamepad keyboard"
+      }
+    },
     "status": {
       "title": "Status",
       "gsm": "GSM",

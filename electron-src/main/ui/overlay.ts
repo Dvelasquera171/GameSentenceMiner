@@ -59,6 +59,10 @@ fs.mkdirSync(dataPath, { recursive: true });
 
 const settingsPath = path.join(dataPath, 'settings.json');
 
+export function getOverlaySettingsPath(): string {
+    return settingsPath;
+}
+
 let userSettings = {
     fontSize: 42,
     weburl1: 'ws://localhost:55002',

@@ -316,9 +316,9 @@ def check_yomitan_data(profiles: list[Path]) -> list[Check]:
         settings = Check(
             "yomitan_settings",
             settings_title,
-            STATUS_WARN,
-            f"Could not find '{MINING_DECK}' in Yomitan's stored options. Firefox compresses them, so this can "
-            "miss a correct import; if you already imported the settings, mine one word to confirm.",
+            STATUS_SKIP,
+            f"Can't tell from Firefox's compressed storage. Mine one word with Yomitan: once a card lands in "
+            f"'{MINING_DECK}', this row turns ok.",
             "Yomitan → Settings → Backup → Import Settings: pick the yomitan-settings .json file from GSM's "
             "yomitan_sync folder.",
         )
@@ -493,12 +493,32 @@ def check_device_sync(status: dict | None = None, now: float | None = None) -> C
     )
 
 
+def confirm_yomitan_settings_by_cards(checks: list[Check], anki_call: Callable | None = None) -> list[Check]:
+    """A card Yomitan mined into the mining deck proves its settings were imported."""
+    call = anki_call or _anki_call
+    for index, check in enumerate(checks):
+        if check.id != "yomitan_settings" or check.status == STATUS_OK:
+            continue
+        try:
+            recent = call("findNotes", query=f'"deck:{MINING_DECK}" added:7') or []
+        except AnkiCallError:
+            continue
+        if recent:
+            checks[index] = Check(
+                check.id,
+                check.title,
+                STATUS_OK,
+                f"Confirmed: {len(recent)} card(s) mined into '{MINING_DECK}' in the last 7 days.",
+            )
+    return checks
+
+
 def setup_checks() -> list[Check]:
     config = get_config()
     checks = [check_anki_installed(), check_ankiconnect_addon()]
     if config.anki.enabled:
         checks.extend(check_lapis_and_deck())
-    checks.extend(check_firefox())
+    checks.extend(confirm_yomitan_settings_by_cards(check_firefox()) if config.anki.enabled else check_firefox())
     checks.extend(check_luna())
     checks.append(check_device_sync())
     return checks

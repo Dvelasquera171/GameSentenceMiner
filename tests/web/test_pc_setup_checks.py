@@ -149,7 +149,8 @@ def test_yomitan_data_not_imported(env):
     checks = {c.id: c for c in pc.check_yomitan_data(pc.firefox_profiles(env))}
     assert checks["yomitan_dictionaries"].status == pc.STATUS_FAIL
     assert "Import Dictionary Collection" in checks["yomitan_dictionaries"].fix
-    assert checks["yomitan_settings"].status == pc.STATUS_WARN
+    assert checks["yomitan_settings"].status == pc.STATUS_SKIP
+    assert "Mine one word" in checks["yomitan_settings"].detail
 
 
 def test_firefox_profiles_prefers_install_default(env):
@@ -256,3 +257,28 @@ def test_setup_check_route_includes_pc_rows(monkeypatch):
     setup_check_api.register_setup_check_routes(app)
     assert app.test_client().get("/api/setup-check").status_code == 200
     assert captured["rows"] == ["luna_installed"]
+
+
+def test_a_recent_card_in_the_mining_deck_confirms_the_yomitan_settings():
+    unsure = pc.Check("yomitan_settings", "Yomitan settings imported", pc.STATUS_SKIP, "Can't tell.")
+    other = pc.Check("firefox_yomitan", "Firefox: Yomitan add-on", pc.STATUS_OK, "v1")
+    queries = []
+
+    def anki(action, **params):
+        queries.append((action, params))
+        return [1, 2]
+
+    checks = pc.confirm_yomitan_settings_by_cards([other, unsure], anki_call=anki)
+    assert checks[0] is other
+    assert checks[1].status == pc.STATUS_OK and "2 card(s)" in checks[1].detail
+    assert queries == [("findNotes", {"query": '"deck:General Mining" added:7'})]
+
+
+def test_yomitan_settings_stay_unsure_without_cards_or_anki():
+    unsure = pc.Check("yomitan_settings", "Yomitan settings imported", pc.STATUS_SKIP, "Can't tell.")
+    assert pc.confirm_yomitan_settings_by_cards([unsure], anki_call=lambda action, **p: [])[0].status == pc.STATUS_SKIP
+
+    def offline(action, **params):
+        raise AnkiCallError("down")
+
+    assert pc.confirm_yomitan_settings_by_cards([unsure], anki_call=offline)[0].status == pc.STATUS_SKIP

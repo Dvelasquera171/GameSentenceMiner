@@ -201,8 +201,9 @@ def check_browser_connect(last: dict | None, now: float | None = None) -> Check:
             "browser_connect",
             title,
             STATUS_SKIP,
-            "No browser lines since GSM started. Only needed for YouTube, anime or manga in the browser.",
-            "Load the gsm_connect folder as a browser extension (see gsm_connect/README.md).",
+            "No browser lines since GSM started. Lines arrive once you watch a video with Japanese subtitles "
+            "or read manga in the browser.",
+            "Not installed yet? GSM → Set up this PC… installs the GSM Connect add-on in Firefox.",
         )
     age = max(0, int((now or time.time()) - float(last.get("at") or 0)))
     return Check(

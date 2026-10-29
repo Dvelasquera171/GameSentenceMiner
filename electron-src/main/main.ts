@@ -158,6 +158,7 @@ import {
     checkAndInstallUV,
     checkAndEnsurePip,
     cleanUvCache,
+    ensureDevBackendIsEditable,
     getBundledBackendSpecifier,
     getBundledBackendVersion,
     getInstalledPackageVersion,
@@ -2515,6 +2516,16 @@ async function ensureAndRunGSM(
             1,
             `${APP_NAME} backend package is already installed.`
         );
+    }
+
+    if (isDev) {
+        try {
+            if (await ensureDevBackendIsEditable(runtimePythonPath)) {
+                console.log('Dev backend now runs this checkout (editable install).');
+            }
+        } catch (error) {
+            console.warn(`Could not point the dev backend at this checkout: ${formatConsoleArg(error)}`);
+        }
     }
 
     console.log('Starting GameSentenceMiner...');

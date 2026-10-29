@@ -2573,6 +2573,13 @@ const aiHelpWindow = aiHelp.createAiHelpWindowController({
   onHidden: () => requestBackendFocusRestore("ai-help-closed", { force: true }),
 });
 
+// "num8" -> "Num8"; other keys as configured.
+function sessionHotkeyLabel(hotkey) {
+  const names = { numdiv: "Num /", nummult: "Num *", numsub: "Num -", numadd: "Num +", numdec: "Num ." };
+  const key = String(hotkey || "").trim();
+  return names[key.toLowerCase()] || key.replace(/^num(\d)$/i, "Num$1");
+}
+
 // Session hotkey: GSM ends the current game's open reading session, or starts one.
 async function toggleReadingSessionFromHotkey() {
   let status;
@@ -2581,10 +2588,14 @@ async function toggleReadingSessionFromHotkey() {
     const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const body = await response.json().catch(() => ({}));
     const game = body.game_name ? ` · ${body.game_name}` : "";
+    const key = sessionHotkeyLabel(userSettings.sessionToggleHotkey || DEFAULT_USER_SETTINGS.sessionToggleHotkey);
     if (!response.ok) {
       status = body.error || `Session: GSM answered ${response.status}`;
+    } else if (body.action === "ended") {
+      const held = Number.isFinite(body.lines) ? `: ${body.lines} lines, ${body.minutes} min` : "";
+      status = `Reading session ended${game}${held}. Press ${key} to start a new one.`;
     } else {
-      status = body.action === "ended" ? `Reading session ended${game}` : `Reading session started${game}`;
+      status = `Reading session started${game}. Press ${key} to end it.`;
     }
   } catch (error) {
     console.warn("[Session] Toggle failed:", error.message);

@@ -252,6 +252,7 @@ def test_toggle_session_starts_then_ends(client, monkeypatch):
 
     ended = client.post("/api/review/sessions/toggle", json={})
     assert ended.json["action"] == "ended" and [r["id"] for r in ended.json["sessions"]] == [session_id]
+    assert ended.json["lines"] >= 0 and ended.json["minutes"] >= 0
     assert ReadingSessionsTable.get(session_id).status == "closed"
     assert ReadingSessionsTable.get(other.id).status == "open"
 

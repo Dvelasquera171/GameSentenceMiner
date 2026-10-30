@@ -115,6 +115,7 @@ def run_review_job(review_id: int, question_count: Optional[int] = None) -> None
             "characters": payload["characters"],
             "may_have_missed_ja": payload["may_have_missed_ja"],
             "may_have_missed_en": payload["may_have_missed_en"],
+            "grammar": payload.get("grammar", []),
         }
         review.line_count = result.line_count
         review.char_count = result.char_count

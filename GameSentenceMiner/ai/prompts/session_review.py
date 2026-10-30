@@ -50,6 +50,7 @@ Task: digest this chunk of dialogue from "{game_title}" (chunk {chunk_index} of 
 1. Summarize what happens in natural Japanese (normal register, 3-8 sentences). Who does what, what is decided, what is left open.
 2. List the speakers you can identify and, for each, their attitude and register in THIS chunk (one short Japanese phrase each). If the speaker is not identifiable, skip them.
 3. Hunt for "silent misreadings": places where a common learner misreading would STILL produce a coherent scene, so the reader would never notice. Prefer constructions over vocabulary. For each candidate give the exact quote, the naive reading a learner is likely to take, the correct reading, and why the difference matters for understanding the scene. Up to {max_candidates} candidates; quality over quantity; none is acceptable.
+4. List the grammar constructions of JLPT level N3 or above (N3, N2, N1) that appear in this chunk, including set phrases that work as grammar and are easy to read word by word (e.g. とは言え, にもかかわらず, わけにはいかない, ものの, からには). Skip N5/N4 grammar and plain vocabulary. One entry per construction (its first occurrence), up to {max_grammar}; none is acceptable.
 
 Allowed category values: {categories}
 
@@ -71,6 +72,17 @@ Schema:
       "why_it_matters_en": "what changes in the scene if misread",
       "category": "one of the allowed categories"
     }
+  ],
+  "grammar": [
+    {
+      "line_id": "the [id] of the line",
+      "quote": "exact Japanese substring containing the construction",
+      "pattern": "the construction in dictionary form, e.g. 〜とは言え",
+      "jlpt": "N3|N2|N1",
+      "meaning_ja": "short explanation in Japanese an N3 learner can read",
+      "meaning_en": "meaning in {native_language}",
+      "note_en": "what it does in this line, in {native_language}"
+    }
   ]
 }
 
@@ -91,6 +103,7 @@ Rules:
 - "highlights": pick the candidates most likely to have been silently misread. Deduplicate, keep at most {max_highlights}, order by how much a misreading would distort the scene. Preserve line_id and quote exactly as given. Add "confidence" 0.0-1.0.
 - "may_have_missed_ja": 3-8 Japanese bullets of things easy to miss: implications, a change of attitude, an unanswered question, foreshadowing that is already visible in the text.
 - "may_have_missed_en": the same bullets in {native_language}.
+- "grammar": combine the chunks' grammar lists: one entry per pattern (keep its earliest occurrence), only N3, N2 or N1, at most {max_grammar}, in reading order. Preserve line_id and quote exactly as given.
 
 {json_guard}
 Schema:
@@ -105,7 +118,11 @@ Schema:
       "why_it_matters_en": "string", "category": "string", "confidence": 0.0}
   ],
   "may_have_missed_ja": ["string"],
-  "may_have_missed_en": ["string"]
+  "may_have_missed_en": ["string"],
+  "grammar": [
+    {"line_id": "string", "quote": "string", "pattern": "string", "jlpt": "N3|N2|N1",
+      "meaning_ja": "string", "meaning_en": "string", "note_en": "string"}
+  ]
 }
 
 Chunk digests (JSON, in order):

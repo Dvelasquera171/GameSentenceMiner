@@ -48,6 +48,22 @@ def format_conversation_history(history) -> str:
     return "\n".join(lines)
 
 
+def find_line_position(lines, current_line) -> int | None:
+    """Position of current_line in lines; line.index counts from app start and drifts once lines expire."""
+    index = getattr(current_line, "index", None)
+    if isinstance(index, int) and 0 <= index < len(lines) and lines[index] is current_line:
+        return index
+    current_id = getattr(current_line, "id", None)
+    return next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if line is current_line or (current_id is not None and getattr(line, "id", None) == current_id)
+        ),
+        None,
+    )
+
+
 def select_session_lines(lines, current_line, gap_seconds: float, max_chars: int = MAX_SESSION_CONTEXT_CHARS) -> list:
     """Lines of the reading session around current_line: same scene, no pause longer than gap_seconds.
 
@@ -55,17 +71,9 @@ def select_session_lines(lines, current_line, gap_seconds: float, max_chars: int
     """
     if not lines:
         return []
-    index = getattr(current_line, "index", None)
-    if not isinstance(index, int) or not 0 <= index < len(lines) or lines[index] is not current_line:
-        current_id = getattr(current_line, "id", None)
-        index = next(
-            (
-                i
-                for i, line in enumerate(lines)
-                if line is current_line or (current_id is not None and getattr(line, "id", None) == current_id)
-            ),
-            len(lines) - 1,
-        )
+    index = find_line_position(lines, current_line)
+    if index is None:
+        index = len(lines) - 1
 
     def same_session(a, b) -> bool:
         scene_a, scene_b = getattr(a, "scene", "") or "", getattr(b, "scene", "") or ""
@@ -111,8 +119,8 @@ class DialogueContextBuilder:
             start_index = 0
             end_index = len(lines)
         else:
-            index = getattr(current_line, "index", None)
-            if not isinstance(index, int) or not 0 <= index < len(lines):
+            index = find_line_position(lines, current_line)
+            if index is None:
                 start_index = max(0, len(lines) - context_length)
                 end_index = len(lines)
             else:

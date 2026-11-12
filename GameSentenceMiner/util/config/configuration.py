@@ -1411,6 +1411,8 @@ class Ai:
     temperature: float = 0.3
     max_output_tokens: int = 4096
     top_p: float = 0.9
+    # Ask AI and session reviews use this model of the current provider; empty keeps the regular model.
+    study_model: str = ""
 
     def __post_init__(self):
         provider_alias_map = {
@@ -1471,6 +1473,7 @@ class Ai:
         self.ollama_backup_model = str(self.ollama_backup_model or "").strip()
         self.lm_studio_model = str(self.lm_studio_model or "").strip()
         self.lm_studio_backup_model = str(self.lm_studio_backup_model or "").strip()
+        self.study_model = str(self.study_model or "").strip()
         self.gsm_cloud_api_url = str(self.gsm_cloud_api_url or "").strip().rstrip("/")
         self.gsm_cloud_auth_url = str(self.gsm_cloud_auth_url or "").strip().rstrip("/")
         self.gsm_cloud_client_id = str(self.gsm_cloud_client_id or "").strip() or "gsm-desktop"
@@ -2415,6 +2418,7 @@ class Config:
             self.sync_shared_field(config.ai, profile.ai, "ollama_model")
             self.sync_shared_field(config.ai, profile.ai, "ollama_backup_model")
             self.sync_shared_field(config.ai, profile.ai, "lm_studio_backup_model")
+            self.sync_shared_field(config.ai, profile.ai, "study_model")
             self.sync_shared_field(config.ai, profile.ai, "gsm_cloud_api_url")
             self.sync_shared_field(config.ai, profile.ai, "gsm_cloud_auth_url")
             self.sync_shared_field(config.ai, profile.ai, "gsm_cloud_client_id")

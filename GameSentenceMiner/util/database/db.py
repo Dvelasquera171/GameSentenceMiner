@@ -712,6 +712,14 @@ class GameLinesTable(SQLiteDBTable):
         return lines
 
     @classmethod
+    def get_scene_lines_between(cls, game_name: str, start: float, end: float) -> List["GameLinesTable"]:
+        rows = cls._db.fetchall(
+            f"SELECT * FROM {cls._table} WHERE game_name=? AND timestamp BETWEEN ? AND ? ORDER BY timestamp ASC",
+            (game_name, start, end),
+        )
+        return [cls.from_row(row) for row in rows]
+
+    @classmethod
     def get_all_lines_for_scene(cls, game_name: str, limit: int | None = None) -> List["GameLinesTable"]:
         if limit is None:
             rows = cls._db.fetchall(f"SELECT * FROM {cls._table} WHERE game_name=?", (game_name,))

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import re
 import time
 from typing import Optional, Any, Dict
 
 from GameSentenceMiner.ai.contracts import AIRequest, AIResponse, AIError
+
+THINK_BLOCK = re.compile(r"^\s*<think>.*?</think>", re.DOTALL)
 
 
 class OpenAIClient:
@@ -65,11 +68,13 @@ class OpenAIClient:
                     n=1,
                 )
 
-            raw_text = ""
-            if response.choices and response.choices[0].message.content:
-                raw_text = response.choices[0].message.content.strip()
-            else:
-                raw_text = "Processing failed: No content in API response"
+            content = response.choices[0].message.content if response.choices else ""
+            # Some thinking models inline their reasoning before the answer.
+            raw_text = THINK_BLOCK.sub("", content or "").strip()
+            if not raw_text:
+                finish = getattr(response.choices[0], "finish_reason", "") if response.choices else ""
+                # Raised so the service can retry on the backup model.
+                raise AIError(f"No content in API response (finish_reason={finish})", transient=True)
 
             usage: Optional[Dict[str, Any]] = None
             if hasattr(response, "usage") and response.usage:
@@ -84,6 +89,8 @@ class OpenAIClient:
                 latency_ms=latency_ms,
                 usage=usage,
             )
+        except AIError:
+            raise
         except Exception as e:
             self.logger.exception(f"OpenAI processing failed: {e}")
             raise AIError(f"Processing failed: {e}", transient=True)

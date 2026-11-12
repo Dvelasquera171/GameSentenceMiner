@@ -300,6 +300,16 @@ def build_ai_tab(window: ConfigWindow, i18n: dict) -> QWidget:
     window.lm_studio_settings_group.setLayout(lm_studio_layout)
     layout.addRow(window.lm_studio_settings_group)
 
+    window.ai_study_model_edit.setPlaceholderText("Empty: same model (e.g. deepseek/deepseek-v4-pro:thinking)")
+    layout.addRow(
+        window._create_labeled_widget(
+            tabs_i18n,
+            "ai",
+            "study_model",
+            "Optional model, e.g. a thinking model, for Ask AI and session reviews. Translations keep the regular model.",
+        ),
+        window.ai_study_model_edit,
+    )
     layout.addRow(window.ai_setup_guide.test_button)
     layout.addRow(window.ai_setup_guide.status)
     layout.addRow(

@@ -13,6 +13,10 @@ the game/anime/manga: EXP, streaks and dailies count reading without starting a 
   already counted that time.
 * Sessions that disappear (lines deleted) are published as tombstones.
 
+GSM also publishes one record per local calendar day to the ``facts`` collection (cards mined,
+chars, reading time) so Drossel's plan can check its sentence-mining rule. A card counts on the
+day of the line it was mined from, as in GSM's own stats.
+
 The relay URL and secret are read from Drossel's settings on this PC; nothing secret is stored
 in GSM's config.
 """
@@ -41,6 +45,7 @@ MIN_SESSION_SECONDS = 120
 OVERLAP_SHARE = 0.5
 INTERVAL_SECONDS = 600
 ID_PREFIX = "gsm-"
+FACT_KIND = "gsm.day"
 
 
 def load_drossel_relay(path: Path = DROSSEL_SETTINGS) -> Optional[tuple[str, str]]:
@@ -61,6 +66,19 @@ def device_id(host: Optional[str] = None) -> str:
 
 def iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def local_day(ts: float) -> str:
+    """Local calendar day (midnight to midnight), as Drossel counts days."""
+    return datetime.fromtimestamp(ts).date().isoformat()
+
+
+def local_midnight(ts: float) -> float:
+    return datetime.combine(datetime.fromtimestamp(ts).date(), datetime.min.time()).timestamp()
+
+
+def fact_record_id(day: str, device: str) -> str:
+    return f"{FACT_KIND}:{day}:{device}"
 
 
 def session_record_id(game_key: str, start_ts: float) -> str:
@@ -156,6 +174,68 @@ def build_records(
     return sorted(records.values(), key=lambda r: r["id"])
 
 
+def build_fact_records(
+    days: dict[str, dict], device: str, previous: dict[str, dict], first_day: str, now_iso: str
+) -> list[dict]:
+    """Our ``gsm.day`` records: one per day with data, tombstones for days in the window without.
+
+    ``days``: {day: {cardsMined, chars, readingSec}}. Days before ``first_day`` are outside the
+    lookback and kept as they are.
+    """
+    records: dict[str, dict] = {}
+    for day, facts in days.items():
+        record = {
+            "id": fact_record_id(day, device),
+            "kind": FACT_KIND,
+            "day": day,
+            "device": device,
+            "cardsMined": int(facts["cardsMined"]),
+            "chars": int(facts["chars"]),
+            "readingSec": round(facts["readingSec"]),
+            "deletedAt": None,
+        }
+        old = previous.get(record["id"])
+        unchanged = old is not None and {k: v for k, v in old.items() if k != "updatedAt"} == record
+        record["updatedAt"] = old["updatedAt"] if unchanged else now_iso
+        records[record["id"]] = record
+    for record_id, old in previous.items():
+        if record_id in records:
+            continue
+        if old.get("deletedAt") or str(old.get("day") or "") < first_day:
+            records[record_id] = old
+        else:
+            records[record_id] = {**old, "deletedAt": now_iso, "updatedAt": now_iso}
+    return sorted(records.values(), key=lambda r: r["id"])
+
+
+def gsm_daily_facts(since: float) -> dict[str, dict]:
+    """Cards mined, chars and reading time per local day for lines from ``since`` on.
+
+    A card counts on its line's day, as in GSM's stats; reading time is GSM's estimate per game.
+    """
+    from GameSentenceMiner.util.database.db import GameLinesTable
+    from GameSentenceMiner.web.stats import calculate_actual_reading_time
+    from GameSentenceMiner.web.stats_api import _count_cards_from_raw_fields
+
+    rows = GameLinesTable._db.fetchall(
+        f"SELECT COALESCE(NULLIF(game_id, ''), game_name), timestamp, line_text, note_ids, "
+        f"screenshot_in_anki, audio_in_anki FROM {GameLinesTable._table} WHERE timestamp >= ? ORDER BY timestamp",
+        (since,),
+    )
+    days: dict[str, dict] = {}
+    per_game: dict[tuple[str, str], list[tuple[float, str]]] = {}
+    for game_key, ts, text, note_ids, screenshot, audio in rows:
+        ts, text = float(ts), str(text or "")
+        day = local_day(ts)
+        facts = days.setdefault(day, {"cardsMined": 0, "chars": 0, "readingSec": 0.0})
+        facts["cardsMined"] += _count_cards_from_raw_fields(note_ids, screenshot, audio)
+        facts["chars"] += len(text)
+        per_game.setdefault((day, str(game_key)), []).append((ts, text))
+    for (day, _game), lines in per_game.items():
+        days[day]["readingSec"] += calculate_actual_reading_time([t for t, _ in lines], [x for _, x in lines])
+    return days
+
+
 def gsm_reading_sessions(now: float, lookback: float = LOOKBACK_SECONDS) -> list[dict]:
     """Every GSM reading session that started within the lookback, with GSM's reading-time estimate."""
     from GameSentenceMiner.util import reading_sessions
@@ -238,6 +318,39 @@ def sync_once(
     return {"status": "success", "published": changed, "sessions": live}
 
 
+def sync_facts_once(
+    relay: DrosselRelay,
+    device: str,
+    facts_provider: Callable[[float], dict[str, dict]] = gsm_daily_facts,
+    now: Optional[float] = None,
+) -> dict:
+    now = time.time() if now is None else now
+    since = local_midnight(now - LOOKBACK_SECONDS)
+    mine = next((e for e in relay.envelopes("facts") if e.get("device") == device), {})
+    ours, foreign = {}, []
+    for record in mine.get("records") or []:
+        if isinstance(record, dict) and record.get("kind") == FACT_KIND and record.get("device") == device:
+            ours[record["id"]] = record
+        else:
+            foreign.append(record)
+    records = build_fact_records(facts_provider(since), device, ours, local_day(since), iso(now))
+    changed = records != sorted(ours.values(), key=lambda r: r["id"])
+    if changed:
+        relay.publish("facts", device, foreign + records)
+    live = sum(1 for r in records if not r.get("deletedAt"))
+    return {"status": "success", "published": changed, "days": live}
+
+
+def _guarded(step: Callable[[], dict]) -> dict:
+    try:
+        return step()
+    except requests.RequestException as exc:
+        return {"status": "error", "error": f"Drossel relay: {exc.__class__.__name__}"}
+    except Exception as exc:  # noqa: BLE001 - a bridge failure must never disturb GSM
+        logger.exception("Drossel bridge failed")
+        return {"status": "error", "error": str(exc)}
+
+
 _thread: Optional[threading.Thread] = None
 _last_result: dict = {"status": "never_ran"}
 
@@ -256,17 +369,16 @@ def run_now() -> dict:
     if relay is None:
         _last_result = {"status": "error", "error": "Drossel has no relay set up on this PC."}
         return last_result()
-    try:
-        _last_result = sync_once(
-            DrosselRelay(*relay),
-            str(getattr(advanced, "drossel_category", "") or DEFAULT_CATEGORY),
-            device_id(),
-        )
-    except requests.RequestException as exc:
-        _last_result = {"status": "error", "error": f"Drossel relay: {exc.__class__.__name__}"}
-    except Exception as exc:  # noqa: BLE001 - a bridge failure must never disturb GSM
-        logger.exception("Drossel bridge failed")
-        _last_result = {"status": "error", "error": str(exc)}
+    client, device = DrosselRelay(*relay), device_id()
+    _last_result = _guarded(
+        lambda: sync_once(client, str(getattr(advanced, "drossel_category", "") or DEFAULT_CATEGORY), device)
+    )
+    if not getattr(advanced, "dont_collect_stats", False):
+        facts = _guarded(lambda: sync_facts_once(client, device, gsm_daily_facts))
+        if facts["status"] == "success":
+            _last_result["days"] = facts["days"]
+        elif _last_result["status"] != "error":
+            _last_result = {**facts, "sessions": _last_result.get("sessions", 0)}
     _last_result["at"] = time.time()
     if _last_result["status"] == "error":
         logger.warning(f"Drossel: {_last_result['error']}")

@@ -90,6 +90,35 @@ def test_unchanged_records_keep_their_stamp_and_gone_ones_become_tombstones():
     assert next(r for r in grown if not r["deletedAt"])["updatedAt"] == NOW_ISO
 
 
+def test_sessions_older_than_the_lookback_are_left_as_they_are():
+    stamp = "2026-10-01T00:00:00.000Z"
+    window = NOW - db.LOOKBACK_SECONDS
+    old_start, gone_start = window - 86400, NOW - 20000
+    published = db.build_records([session(old_start), session(gone_start), session(NOW - 3600)], JP, {}, [], stamp)
+    tomb = {**published[0], "id": "gsm-oldtomb", "startedAt": db.iso(old_start - 86400), "deletedAt": stamp}
+    previous = {r["id"]: r for r in published + [tomb]}
+
+    # The provider no longer returns the old session (outside the lookback) nor the vanished one.
+    later = db.build_records([session(NOW - 3600)], JP, previous, [], NOW_ISO, window_start=window)
+    by_start = {r["startedAt"]: r for r in later if r["id"] != "gsm-oldtomb"}
+    old = by_start[db.iso(old_start)]
+    assert old == previous[old["id"]] and old["deletedAt"] is None and old["updatedAt"] == stamp
+    assert by_start[db.iso(gone_start)]["deletedAt"] == NOW_ISO
+    assert by_start[db.iso(NOW - 3600)]["updatedAt"] == stamp
+    assert next(r for r in later if r["id"] == "gsm-oldtomb") == tomb
+
+
+def test_sync_keeps_old_sessions_out_of_the_lookback():
+    relay = FakeRelay([{"device": "phone", "records": [{"id": JP, "name": "JP Immersion"}]}], [])
+    start = NOW - 3600
+    db.sync_once(relay, "JP Immersion", "gsm-desk", lambda now: [session(start)], now=NOW)
+    # 61 days later the provider's lookback no longer includes it.
+    later = NOW + db.LOOKBACK_SECONDS + 86400
+    result = db.sync_once(relay, "JP Immersion", "gsm-desk", lambda now: [], now=later)
+    assert result == {"status": "success", "published": False, "sessions": 1}
+    assert len(relay.published) == 1
+
+
 class FakeRelay:
     def __init__(self, categories, sessions):
         self.collections = {"categories": categories, "sessions": sessions}

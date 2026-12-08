@@ -11,7 +11,8 @@ the game/anime/manga: EXP, streaks and dailies count reading without starting a 
 * Duration is GSM's own reading-time estimate (idle gaps not counted), as in GSM's stats.
 * A session that overlaps a Drossel timer session in the same category is skipped: the timer
   already counted that time.
-* Sessions that disappear (lines deleted) are published as tombstones.
+* Sessions that disappear (lines deleted) are published as tombstones; sessions older than the
+  lookback are left as they are.
 
 GSM also publishes one record per local calendar day to the ``facts`` collection (cards mined,
 chars, reading time) so Drossel's plan can check its sentence-mining rule. A card counts on the
@@ -132,17 +133,26 @@ def _overlaps_timer(start: float, end: float, intervals: list[tuple[float, float
     return covered / span >= OVERLAP_SHARE
 
 
+def _started_before(record: dict, ts: float) -> bool:
+    try:
+        return datetime.fromisoformat(str(record["startedAt"]).replace("Z", "+00:00")).timestamp() < ts
+    except (KeyError, ValueError):
+        return False
+
+
 def build_records(
     sessions: Iterable[dict],
     category: str,
     previous: dict[str, dict],
     timer_intervals: list[tuple[float, float]],
     now_iso: str,
+    window_start: float = 0.0,
 ) -> list[dict]:
     """Records to publish: current sessions plus tombstones for ones that are gone.
 
     ``sessions`` items: {game_key, title, start_ts, end_ts, seconds, lines, chars}.
     ``previous``: our last published records by id; unchanged records keep their updatedAt.
+    Records that started before ``window_start`` are outside the lookback and kept as they are.
     """
     records: dict[str, dict] = {}
     for session in sessions:
@@ -167,7 +177,7 @@ def build_records(
         records[record["id"]] = record
     for record_id, old in previous.items():
         if record_id not in records:
-            if old.get("deletedAt"):
+            if old.get("deletedAt") or _started_before(old, window_start):
                 records[record_id] = old
             else:
                 records[record_id] = {**old, "deletedAt": now_iso, "updatedAt": now_iso}
@@ -310,7 +320,14 @@ def sync_once(
         for r in e.get("records") or []
         if isinstance(r, dict) and str(r.get("id", "")).startswith(ID_PREFIX)
     }
-    records = build_records(sessions_provider(now), category, previous, _timer_intervals(envelopes, category), iso(now))
+    records = build_records(
+        sessions_provider(now),
+        category,
+        previous,
+        _timer_intervals(envelopes, category),
+        iso(now),
+        window_start=now - LOOKBACK_SECONDS,
+    )
     changed = records != sorted(previous.values(), key=lambda r: r["id"])
     if changed:
         relay.publish("sessions", device, records)

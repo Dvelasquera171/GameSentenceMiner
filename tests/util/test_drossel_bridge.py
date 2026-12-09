@@ -90,6 +90,35 @@ def test_unchanged_records_keep_their_stamp_and_gone_ones_become_tombstones():
     assert next(r for r in grown if not r["deletedAt"])["updatedAt"] == NOW_ISO
 
 
+def test_sessions_older_than_the_lookback_are_left_as_they_are():
+    stamp = "2026-10-01T00:00:00.000Z"
+    window = NOW - db.LOOKBACK_SECONDS
+    old_start, gone_start = window - 86400, NOW - 20000
+    published = db.build_records([session(old_start), session(gone_start), session(NOW - 3600)], JP, {}, [], stamp)
+    tomb = {**published[0], "id": "gsm-oldtomb", "startedAt": db.iso(old_start - 86400), "deletedAt": stamp}
+    previous = {r["id"]: r for r in published + [tomb]}
+
+    # The provider no longer returns the old session (outside the lookback) nor the vanished one.
+    later = db.build_records([session(NOW - 3600)], JP, previous, [], NOW_ISO, window_start=window)
+    by_start = {r["startedAt"]: r for r in later if r["id"] != "gsm-oldtomb"}
+    old = by_start[db.iso(old_start)]
+    assert old == previous[old["id"]] and old["deletedAt"] is None and old["updatedAt"] == stamp
+    assert by_start[db.iso(gone_start)]["deletedAt"] == NOW_ISO
+    assert by_start[db.iso(NOW - 3600)]["updatedAt"] == stamp
+    assert next(r for r in later if r["id"] == "gsm-oldtomb") == tomb
+
+
+def test_sync_keeps_old_sessions_out_of_the_lookback():
+    relay = FakeRelay([{"device": "phone", "records": [{"id": JP, "name": "JP Immersion"}]}], [])
+    start = NOW - 3600
+    db.sync_once(relay, "JP Immersion", "gsm-desk", lambda now: [session(start)], now=NOW)
+    # 61 days later the provider's lookback no longer includes it.
+    later = NOW + db.LOOKBACK_SECONDS + 86400
+    result = db.sync_once(relay, "JP Immersion", "gsm-desk", lambda now: [], now=later)
+    assert result == {"status": "success", "published": False, "sessions": 1}
+    assert len(relay.published) == 1
+
+
 class FakeRelay:
     def __init__(self, categories, sessions):
         self.collections = {"categories": categories, "sessions": sessions}
@@ -162,3 +191,183 @@ def test_gsm_sessions_use_gsms_reading_time_and_skip_old_ones(monkeypatch):
             "chars": 10,
         }
     ]
+
+
+# --- Daily facts (cards mined per day) ---
+
+DAY = db.local_day(NOW)
+
+
+def day_facts(cards=4, chars=9800, seconds=3600.4):
+    return {"cardsMined": cards, "chars": chars, "readingSec": seconds}
+
+
+def test_local_day_is_the_calendar_day_not_the_stats_rollover(monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    import time as _time
+
+    if hasattr(_time, "tzset"):
+        _time.tzset()
+        # 00:30 local belongs to the new calendar day even if GSM's stats roll over later.
+        ts = db.datetime(2026, 12, 14, 0, 30).timestamp()
+        assert db.local_day(ts) == "2026-12-14"
+        assert db.local_midnight(ts) == db.datetime(2026, 12, 14).timestamp()
+    monkeypatch.delenv("TZ")
+    if hasattr(_time, "tzset"):
+        _time.tzset()
+
+
+def test_fact_record_shape():
+    [record] = db.build_fact_records({"2026-12-14": day_facts()}, "gsm-MYPC", {}, "2026-10-15", NOW_ISO)
+    assert record == {
+        "id": "gsm.day:2026-12-14:gsm-MYPC",
+        "kind": "gsm.day",
+        "day": "2026-12-14",
+        "device": "gsm-MYPC",
+        "cardsMined": 4,
+        "chars": 9800,
+        "readingSec": 3600,
+        "updatedAt": NOW_ISO,
+        "deletedAt": None,
+    }
+
+
+def test_fact_stamps_tombstones_and_days_outside_the_window():
+    stamp = "2026-10-01T00:00:00.000Z"
+    first = db.build_fact_records(
+        {"2026-12-13": day_facts(), "2026-12-14": day_facts(cards=1)}, "gsm-a", {}, "2026-10-15", stamp
+    )
+    old = {**first[0], "id": "gsm.day:2026-09-01:gsm-a", "day": "2026-09-01"}
+    previous = {r["id"]: r for r in first + [old]}
+
+    # Unchanged day keeps its stamp; a changed count bumps it; a day with no data is a tombstone.
+    later = db.build_fact_records({"2026-12-14": day_facts(cards=2)}, "gsm-a", previous, "2026-10-15", NOW_ISO)
+    by_day = {r["day"]: r for r in later}
+    assert by_day["2026-12-14"]["updatedAt"] == NOW_ISO and by_day["2026-12-14"]["cardsMined"] == 2
+    assert by_day["2026-12-13"]["deletedAt"] == NOW_ISO and by_day["2026-12-13"]["updatedAt"] == NOW_ISO
+    # Older than the lookback: left exactly as it was, not tombstoned.
+    assert by_day["2026-09-01"] == old
+
+    same = db.build_fact_records(
+        {"2026-12-13": day_facts(), "2026-12-14": day_facts(cards=1)}, "gsm-a", previous, "2026-10-15", NOW_ISO
+    )
+    assert {r["day"]: r["updatedAt"] for r in same if r["day"] != "2026-09-01"} == {
+        "2026-12-13": stamp,
+        "2026-12-14": stamp,
+    }
+
+    # A tombstone stays as it is; it is revived if the day gets data again.
+    tomb = {r["id"]: r for r in later}
+    again = db.build_fact_records({}, "gsm-a", tomb, "2026-10-15", "2026-12-20T00:00:00.000Z")
+    assert next(r for r in again if r["day"] == "2026-12-13") == tomb["gsm.day:2026-12-13:gsm-a"]
+    revived = db.build_fact_records(
+        {"2026-12-13": day_facts()}, "gsm-a", tomb, "2026-10-15", "2026-12-20T00:00:00.000Z"
+    )
+    assert next(r for r in revived if r["day"] == "2026-12-13")["deletedAt"] is None
+
+
+class FakeFactsRelay(FakeRelay):
+    def __init__(self, facts):
+        super().__init__([], [])
+        self.collections["facts"] = facts
+
+
+def test_facts_sync_publishes_only_on_change_and_never_touches_other_records():
+    foreign = {"id": "plan-rule-1", "kind": "plan.rule", "updatedAt": "2026-01-01"}
+    other_pc = {"device": "gsm-other", "records": [{"id": f"gsm.day:{DAY}:gsm-other", "kind": "gsm.day"}]}
+    mine_foreign = {"device": "gsm-desk", "records": [foreign]}
+    relay = FakeFactsRelay([other_pc, mine_foreign])
+    counts = {DAY: day_facts()}
+    provider = lambda since: dict(counts)
+
+    first = db.sync_facts_once(relay, "gsm-desk", provider, now=NOW)
+    assert first == {"status": "success", "published": True, "days": 1}
+    [(collection, device, records)] = relay.published
+    assert collection == "facts" and device == "gsm-desk"
+    # The foreign record in our envelope is carried over untouched; the other PC's is not ours.
+    assert foreign in records
+    assert [r["id"] for r in records if r.get("kind") == "gsm.day"] == [f"gsm.day:{DAY}:gsm-desk"]
+
+    assert db.sync_facts_once(relay, "gsm-desk", provider, now=NOW + 600)["published"] is False
+    assert len(relay.published) == 1
+
+    counts[DAY] = day_facts(cards=5)
+    assert db.sync_facts_once(relay, "gsm-desk", provider, now=NOW + 1200)["published"] is True
+    [mine] = [r for r in relay.published[-1][2] if r.get("kind") == "gsm.day"]
+    assert mine["cardsMined"] == 5 and mine["updatedAt"] == db.iso(NOW + 1200)
+
+
+def test_facts_provider_gets_the_start_of_the_lookback_day():
+    seen = []
+    relay = FakeFactsRelay([])
+    db.sync_facts_once(relay, "gsm-desk", lambda since: seen.append(since) or {}, now=NOW)
+    assert seen == [db.local_midnight(NOW - db.LOOKBACK_SECONDS)]
+    assert relay.published == []
+
+
+def config(sync=True, no_stats=False):
+    return lambda: SimpleNamespace(
+        advanced=SimpleNamespace(
+            drossel_reading_sync=sync, drossel_category="JP Immersion", dont_collect_stats=no_stats
+        )
+    )
+
+
+def test_run_now_publishes_facts_even_without_a_category(monkeypatch):
+    relay = FakeFactsRelay([])
+    monkeypatch.setattr(db, "get_config", config())
+    monkeypatch.setattr(db, "load_drossel_relay", lambda: ("https://relay", "s"))
+    monkeypatch.setattr(db, "DrosselRelay", lambda url, secret: relay)
+    monkeypatch.setattr(db, "gsm_daily_facts", lambda since: {DAY: day_facts()})
+    result = db.run_now()
+    assert result["status"] == "error" and result["days"] == 1
+    assert [c for c, _d, _r in relay.published] == ["facts"]
+
+
+def test_run_now_skips_facts_when_stats_are_off_or_sync_is_off(monkeypatch):
+    relay = FakeFactsRelay([])
+    monkeypatch.setattr(db, "load_drossel_relay", lambda: ("https://relay", "s"))
+    monkeypatch.setattr(db, "DrosselRelay", lambda url, secret: relay)
+    monkeypatch.setattr(db, "gsm_daily_facts", lambda since: {DAY: day_facts()})
+
+    monkeypatch.setattr(db, "get_config", config(no_stats=True))
+    assert "days" not in db.run_now()
+    monkeypatch.setattr(db, "get_config", config(sync=False))
+    assert db.run_now()["status"] == "disabled"
+    assert relay.published == []
+
+
+def test_run_now_is_silent_when_the_relay_is_down(monkeypatch):
+    class Down:
+        def envelopes(self, collection):
+            raise db.requests.ConnectionError("offline")
+
+    monkeypatch.setattr(db, "get_config", config())
+    monkeypatch.setattr(db, "load_drossel_relay", lambda: ("https://relay", "s"))
+    monkeypatch.setattr(db, "DrosselRelay", lambda url, secret: Down())
+    result = db.run_now()
+    assert result["status"] == "error" and "ConnectionError" in result["error"]
+    assert "days" not in result
+
+
+def test_gsm_daily_facts_count_cards_on_the_lines_day(monkeypatch):
+    from GameSentenceMiner.util.database.db import GameLinesTable
+    from GameSentenceMiner.web import stats
+
+    d1 = db.local_midnight(NOW)
+    rows = [
+        # (game key, timestamp, text, note_ids, screenshot_in_anki, audio_in_anki)
+        ("g1", d1 + 100, "一行目", '["1", "2"]', "", ""),
+        ("g1", d1 + 200, "二行目", "[]", "shot.webp", ""),
+        ("g2", d1 + 300, "三行", None, "", ""),
+        ("g1", d1 - 100, "昨日", "[]", "", ""),
+    ]
+    seen = []
+    monkeypatch.setattr(GameLinesTable._db, "fetchall", lambda sql, params: seen.append(params) or rows)
+    monkeypatch.setattr(stats, "calculate_actual_reading_time", lambda ts, texts: 10.0 * len(ts))
+
+    assert db.gsm_daily_facts(d1 - 86400) == {
+        db.local_day(d1): {"cardsMined": 3, "chars": 8, "readingSec": 30.0},
+        db.local_day(d1 - 100): {"cardsMined": 0, "chars": 2, "readingSec": 10.0},
+    }
+    assert seen == [(d1 - 86400,)]

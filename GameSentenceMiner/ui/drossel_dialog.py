@@ -58,7 +58,8 @@ class DrosselDialog(QDialog):
     def _describe(result: dict) -> str:
         status = result.get("status")
         if status == "success":
-            return f"Last publish: {result.get('sessions', 0)} reading sessions in Drossel."
+            days = f", {result['days']} days of cards" if "days" in result else ""
+            return f"Last publish: {result.get('sessions', 0)} reading sessions{days} in Drossel."
         if status == "error":
             return f"Last publish failed: {result.get('error')}"
         if status == "disabled":

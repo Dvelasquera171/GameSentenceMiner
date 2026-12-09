@@ -115,6 +115,7 @@ def run_review_job(review_id: int, question_count: Optional[int] = None) -> None
             "characters": payload["characters"],
             "may_have_missed_ja": payload["may_have_missed_ja"],
             "may_have_missed_en": payload["may_have_missed_en"],
+            "grammar": payload.get("grammar", []),
         }
         review.line_count = result.line_count
         review.char_count = result.char_count
@@ -231,7 +232,14 @@ def register_session_review_routes(app):
         if not game_key:
             return jsonify({"error": "No game selected and no current game detected."}), 400
         action, rows = reading_sessions.toggle_manual_session(game_key, game_name)
-        return jsonify({"action": action, "game_name": game_name, "sessions": [vars(r) for r in rows]}), 200
+        body = {"action": action, "game_name": game_name, "sessions": [vars(r) for r in rows]}
+        if action == "ended":
+            # The message over the game says what the session held.
+            body["lines"] = sum(
+                len(reading_sessions.get_session_lines(game_key, r.start_ts, r.end_ts or r.start_ts)) for r in rows
+            )
+            body["minutes"] = round(sum(max(0.0, (r.end_ts or r.start_ts) - r.start_ts) for r in rows) / 60)
+        return jsonify(body), 200
 
     @app.route("/api/review/session-lines", methods=["GET"])
     def review_session_lines():

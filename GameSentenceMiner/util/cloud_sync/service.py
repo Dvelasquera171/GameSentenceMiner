@@ -265,7 +265,7 @@ class CloudSyncService:
     def _relay_client(self, cfg):
         from GameSentenceMiner.util.cloud_sync.crypto import SyncCipher
         from GameSentenceMiner.util.cloud_sync.relay_client import RelayClient, validate_relay_url
-        from GameSentenceMiner.util.cloud_sync.settings import apply_portable_settings, export_portable_settings
+        from GameSentenceMiner.util.cloud_sync.settings import apply_device_settings, export_device_settings
         from GameSentenceMiner.util.cloud_sync.store import RelayStore
 
         cipher = SyncCipher(cfg["sync_key"])
@@ -273,25 +273,53 @@ class CloudSyncService:
         scope = hashlib.sha256(f"{api_url}|{cfg['state_identity']}|{cipher.room}".encode()).hexdigest()
         store = RelayStore(GameLinesTable._db, scope, cfg["device_id"])
 
+        def default_profile(master):
+            # Overlay settings are shared by every profile and saved from the master config.
+            profile = master.get_default_config()
+            profile.overlay = master.overlay
+            return profile
+
         def preferences():
-            return export_portable_settings(get_master_config().get_default_config(), cfg["settings_groups"])
+            return export_device_settings(default_profile(get_master_config()), cfg["settings_groups"])
 
         def apply_preferences(values):
             master = get_master_config()
-            profile = master.get_default_config()
-            sections = {key.split(".")[0] for key in values}
+            profile = default_profile(master)
+            sections = {key.split(".")[0] for key in values if hasattr(profile, key.split(".")[0])}
             previous = {name: copy.deepcopy(getattr(profile, name)) for name in sections}
             try:
-                apply_portable_settings(profile, values, cfg["settings_groups"])
+                apply_device_settings(profile, values, cfg["settings_groups"])
+                master.overlay = profile.overlay
                 master.save()
             except Exception:
                 for name, value in previous.items():
                     setattr(profile, name, value)
+                master.overlay = profile.overlay
                 raise
+            if "overlay" in sections:
+                self._push_overlay_config(profile)
 
         return RelayClient(
             store, cipher, api_url, cfg["api_token"], min(cfg["timeout_seconds"], 60), preferences, apply_preferences
         )
+
+    @staticmethod
+    def _push_overlay_config(profile) -> None:
+        try:
+            from GameSentenceMiner.util.config.configuration import serialize_gsm_owned_overlay
+            from GameSentenceMiner.web.gsm_websocket import ID_OVERLAY, websocket_manager
+
+            if websocket_manager.has_clients(ID_OVERLAY):
+                websocket_manager.send_nowait(
+                    ID_OVERLAY,
+                    {
+                        "type": "gsm-overlay-config-updated",
+                        "settings": serialize_gsm_owned_overlay(profile.overlay),
+                        "monitors": list(getattr(profile.overlay, "monitors", []) or []),
+                    },
+                )
+        except Exception as exc:
+            logger.debug(f"Could not push synced overlay settings to the overlay: {exc}")
 
     def _set_last_result(self, result: dict[str, Any]) -> None:
         with self._status_lock:

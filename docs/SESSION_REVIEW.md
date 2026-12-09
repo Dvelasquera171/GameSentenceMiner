@@ -41,6 +41,11 @@ are not cut at the translation default (4096).
 `Highlight`: `line_id, quote, construction, naive_reading_ja/en, correct_reading_ja/en,
 why_it_matters_en, category, confidence`. Categories in `prompts.HIGHLIGHT_CATEGORIES`.
 
+`highlights.grammar` (added 2026-10-29, absent in older reviews): `[GrammarPoint]`, the session's
+JLPT N3/N2/N1 constructions including set phrases (とは言え), one per pattern, at most
+`MAX_GRAMMAR_POINTS`. `GrammarPoint`: `line_id, quote, pattern, jlpt, meaning_ja, meaning_en,
+note_en`. N5/N4 points and quotes not found in the session are dropped like highlights.
+
 `session_reviews.quiz`: list of `QuizQuestion` dicts
 (`id, kind, question_ja, hint_ja, reference_answer_ja/en, rubric_en[], source_line_ids[]`).
 Kinds: `events | speaker_intent | meaning_in_context | register`.

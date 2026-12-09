@@ -178,6 +178,7 @@ interface StoreConfig {
     autoUpdateGSMApp: boolean;
     // Private builds: folder with latest.json + installers (empty: OneDrive\GSM releases).
     privateUpdatesFolder: string;
+    autoUpdateTexthook: boolean;
     customPythonPackage: string;
     pythonExtras: string[];
     windowTransparencyToolHotkey: string;
@@ -248,6 +249,7 @@ export const store = new Store<StoreConfig>({
         autoUpdateElectron: false,
         autoUpdateGSMApp: false,
         privateUpdatesFolder: "",
+        autoUpdateTexthook: true,
         VN: {
             vns: [],
             textractorPath: "",
@@ -720,6 +722,14 @@ export function setFrontPageState(state: FrontPageState): void {
 
 export function getAutoUpdateGSMApp(): boolean {
     return store.get("autoUpdateGSMApp");
+}
+
+export function getAutoUpdateTexthook(): boolean {
+    return store.get("autoUpdateTexthook", true);
+}
+
+export function setAutoUpdateTexthook(enabled: boolean): void {
+    store.set("autoUpdateTexthook", enabled);
 }
 
 export function setAutoUpdateGSMApp(autoUpdate: boolean): void {

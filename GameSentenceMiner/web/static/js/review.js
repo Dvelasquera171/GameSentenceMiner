@@ -240,6 +240,23 @@
             setTimeout(() => (b.textContent = 'Copy line'), 1500);
         }));
 
+        // Reviews made before grammar points existed have none; the section stays hidden.
+        const grammar = extra.grammar || [];
+        $('grammarSection').style.display = grammar.length ? '' : 'none';
+        $('grammarList').innerHTML = grammar.map((g) => `
+            <div class="rv-card">
+                <div class="rv-ja" lang="ja"><b>${esc(g.pattern)}</b> <span class="rv-pill">${esc(g.jlpt)}</span></div>
+                <div class="rv-quote" lang="ja">${esc(g.quote)}</div>
+                <div class="rv-ja" lang="ja">${esc(g.meaning_ja)}</div>
+                <details><summary>English</summary>
+                    <div>${esc(g.meaning_en)}</div>
+                    <div><i>${esc(g.note_en)}</i></div>
+                </details>
+                <div class="rv-row" style="margin-top:6px;">
+                    <a class="rv-link" href="/search?q=${encodeURIComponent(g.quote || '')}" target="_blank" rel="noreferrer">Find in Search</a>
+                </div>
+            </div>`).join('');
+
         renderQuiz(r);
     }
 

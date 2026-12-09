@@ -29,6 +29,11 @@ from GameSentenceMiner.util.gsm_utils import is_connected
 from GameSentenceMiner.util.text_log import GameLine
 
 
+STUDY_MIN_OUTPUT_TOKENS = 16384
+# Session review calls (summary, quiz, grading, 質問・異議) run on the study model.
+STUDY_REQUEST_PREFIX = "session_review"
+
+
 @dataclass(frozen=True)
 class AIConfigSnapshot:
     ai: Ai
@@ -79,19 +84,34 @@ class AIService:
             logger=logger,
         )
 
-    def _make_request(self, prompt: str, request_kind: str, max_tokens: Optional[int] = None) -> AIRequest:
+    def _make_request(
+        self, prompt: str, request_kind: str, max_tokens: Optional[int] = None, study: bool = False
+    ) -> AIRequest:
         ai_cfg = self.config_snapshot.ai
         provider = ai_cfg.provider
         model = self._get_model_for_provider(ai_cfg)
+        max_tokens = max_tokens or ai_cfg.max_output_tokens
+        if study and ai_cfg.study_model and provider != AI_DEEPL:
+            model = ai_cfg.study_model
+            # Thinking tokens count against the output budget on most providers.
+            max_tokens = max(max_tokens, STUDY_MIN_OUTPUT_TOKENS)
         return AIRequest(
             provider=provider,
             model=model,
             prompt=prompt,
             temperature=ai_cfg.temperature,
             top_p=ai_cfg.top_p,
-            max_tokens=max_tokens or ai_cfg.max_output_tokens,
+            max_tokens=max_tokens,
             request_kind=request_kind,
         )
+
+    def _fallback_model(self, request: AIRequest) -> str:
+        """A failed study-model request retries on the regular model; others on the provider's backup."""
+        ai_cfg = self.config_snapshot.ai
+        primary = self._get_model_for_provider(ai_cfg)
+        if ai_cfg.study_model and request.model == ai_cfg.study_model and request.model != primary:
+            return primary
+        return self._get_backup_model_for_provider(ai_cfg)
 
     @staticmethod
     def _get_model_for_provider(config: Ai) -> str:
@@ -151,7 +171,7 @@ class AIService:
                 usage=response.usage,
             )
         except AIError as primary_error:
-            backup_model = self._get_backup_model_for_provider(self.config_snapshot.ai)
+            backup_model = self._fallback_model(request)
             if not backup_model or backup_model == request.model:
                 raise
 
@@ -316,14 +336,19 @@ class AIService:
         )
         # Explicit study actions keep their own instructions and never update the
         # dialogue translation/Anki cache or generate extra character-summary calls.
-        return self._execute_request(self._make_request(prompt, request_kind=mode)).text
+        return self._execute_request(self._make_request(prompt, request_kind=mode, study=True)).text
 
     def generate_raw_prompt(self, prompt: str, request_kind: str = "raw", max_tokens: Optional[int] = None) -> str:
         if not self._ensure_connectivity():
             return ""
 
         # Long structured outputs (session quizzes) need more room than the translation default.
-        request = self._make_request(prompt, request_kind=request_kind, max_tokens=max_tokens)
+        request = self._make_request(
+            prompt,
+            request_kind=request_kind,
+            max_tokens=max_tokens,
+            study=request_kind.startswith(STUDY_REQUEST_PREFIX),
+        )
         try:
             response = self._execute_request(request)
             return response.text

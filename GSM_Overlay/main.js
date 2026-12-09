@@ -43,6 +43,7 @@ const {
   isNumpadAccelerator,
   shouldClaimNumpadHotkeys,
 } = require('./numpad_hotkey_gate');
+const { applySyncedOverlaySettings } = require('./synced_settings');
 const {
   isEffectiveInputServerHotkeyRouting,
   isWaylandSession,
@@ -778,7 +779,6 @@ let yomitanBlockedByLowDisk = false;
 let hachidoriExt;
 let activeDictionaryReader = DICTIONARY_READER_YOMITAN;
 let hachidoriEngineWindow = null;
-let hachidoriOwnedEngineWatcherInstalled = false;
 let jitenReaderExt;
 
 // Chromium's session.fetch can terminate the standalone Electron process on
@@ -2573,6 +2573,13 @@ const aiHelpWindow = aiHelp.createAiHelpWindowController({
   onHidden: () => requestBackendFocusRestore("ai-help-closed", { force: true }),
 });
 
+// "num8" -> "Num8"; other keys as configured.
+function sessionHotkeyLabel(hotkey) {
+  const names = { numdiv: "Num /", nummult: "Num *", numsub: "Num -", numadd: "Num +", numdec: "Num ." };
+  const key = String(hotkey || "").trim();
+  return names[key.toLowerCase()] || key.replace(/^num(\d)$/i, "Num$1");
+}
+
 // Session hotkey: GSM ends the current game's open reading session, or starts one.
 async function toggleReadingSessionFromHotkey() {
   let status;
@@ -2581,10 +2588,14 @@ async function toggleReadingSessionFromHotkey() {
     const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const body = await response.json().catch(() => ({}));
     const game = body.game_name ? ` · ${body.game_name}` : "";
+    const key = sessionHotkeyLabel(userSettings.sessionToggleHotkey || DEFAULT_USER_SETTINGS.sessionToggleHotkey);
     if (!response.ok) {
       status = body.error || `Session: GSM answered ${response.status}`;
+    } else if (body.action === "ended") {
+      const held = Number.isFinite(body.lines) ? `: ${body.lines} lines, ${body.minutes} min` : "";
+      status = `Reading session ended${game}${held}. Press ${key} to start a new one.`;
     } else {
-      status = body.action === "ended" ? `Reading session ended${game}` : `Reading session started${game}`;
+      status = `Reading session started${game}. Press ${key} to end it.`;
     }
   } catch (error) {
     console.warn("[Session] Toggle failed:", error.message);
@@ -2667,7 +2678,32 @@ function handleOverlayWebSocketControlMessage(type, data) {
     return true;
   }
 
+  if (message.type === "gsm-synced-overlay-settings") {
+    handleSyncedOverlaySettings(message.settings);
+    return true;
+  }
+
   return false;
+}
+
+// Set once the settings IPC handlers are registered.
+let applySyncedOverlaySettingChange = null;
+
+function handleSyncedOverlaySettings(settings) {
+  if (!applySyncedOverlaySettingChange) return;
+  const applied = applySyncedOverlaySettings(
+    settings,
+    DEFAULT_USER_SETTINGS,
+    applySyncedOverlaySettingChange,
+    GSM_OWNED_OVERLAY_SETTING_KEYS
+  );
+  if (applied.length && settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.webContents.send(
+      "settings-updated",
+      Object.fromEntries(applied.map((key) => [key, userSettings[key]]))
+    );
+  }
+  console.log(`[SyncedSettings] Applied ${applied.length} overlay settings from device sync.`);
 }
 
 function requestGSMProfileState(reason = "periodic", options = {}) {
@@ -3751,34 +3787,9 @@ async function loadExtension(name) {
   }
 }
 
-// hoshidicts keeps dictionaries in OPFS behind exclusive sync access handles, so a
-// second engine context on the same origin makes imports fail with "FS error". The
-// hosted window below is only for hosts without Chrome's offscreen-document lifecycle
-// API; once Hachidori creates its own offscreen document, ours is redundant.
-function watchForHachidoriOwnedEngine() {
-  if (!hachidoriExt || hachidoriOwnedEngineWatcherInstalled) {
-    return;
-  }
-  hachidoriOwnedEngineWatcherInstalled = true;
-  const engineUrl = `chrome-extension://${hachidoriExt.id}/offscreen.html`;
-  app.on('web-contents-created', (_event, contents) => {
-    const yieldHostedEngine = () => {
-      const hosted = hachidoriEngineWindow;
-      try {
-        if (contents.isDestroyed() || contents.getURL() !== engineUrl) return;
-        if (!hosted || hosted.isDestroyed() || hosted.webContents.id === contents.id) return;
-      } catch {
-        return;
-      }
-      console.log('[Hachidori] Extension owns its dictionary engine; releasing the redundant hosted one.');
-      hachidoriEngineWindow = null;
-      hosted.destroy();
-    };
-    contents.once('did-finish-load', yieldHostedEngine);
-    contents.once('did-navigate', yieldHostedEngine);
-  });
-}
-
+// IDBFS engines keep independent filesystem mirrors. Starting a hosted engine
+// beside the extension's own offscreen document can erase committed dictionary
+// files when either mirror syncs. Resolve ownership before starting an engine.
 async function createHachidoriEngineWindow() {
   if (!hachidoriExt) {
     return false;
@@ -3786,8 +3797,6 @@ async function createHachidoriEngineWindow() {
   if (hachidoriEngineWindow && !hachidoriEngineWindow.isDestroyed()) {
     return true;
   }
-
-  watchForHachidoriOwnedEngine();
 
   const engineWindow = new BrowserWindow({
     show: false,
@@ -3808,7 +3817,16 @@ async function createHachidoriEngineWindow() {
     }
   });
 
+  // Closing the probe must not end standalone startup before its main window exists.
+  registerOverlayEmitterListener(app, 'window-all-closed', () => {}, true);
   try {
+    await engineWindow.loadURL(`chrome-extension://${hachidoriExt.id}/gsm/engine-host.html`);
+    const extensionOwnsEngine = await engineWindow.webContents.executeJavaScript('GsmHachidoriEngineHost');
+    if (extensionOwnsEngine) {
+      engineWindow.destroy();
+      console.log(`[Hachidori] Extension owns its dictionary engine (${hachidoriExt.id}).`);
+      return true;
+    }
     await engineWindow.loadURL(`chrome-extension://${hachidoriExt.id}/offscreen.html`);
     console.log(`[Hachidori] Hosted dictionary engine ready (${hachidoriExt.id}).`);
     return true;
@@ -8335,7 +8353,7 @@ async function startOverlayAppImpl() {
     }
   });
 
-  ipcMain.on("setting-changed", (event, { key, value }) => {
+  const handleOverlaySettingChanged = (event, { key, value }) => {
     if (key === 'dictionaryReaderSelection') {
       if (settingsWindow && event.sender === settingsWindow.webContents) void changeDictionaryReader(value);
       return;
@@ -8696,7 +8714,9 @@ async function startOverlayAppImpl() {
     }
     saveSettings();
     updateTrayMenu();
-  });
+  };
+  ipcMain.on("setting-changed", handleOverlaySettingChanged);
+  applySyncedOverlaySettingChange = (key, value) => handleOverlaySettingChanged({ sender: null }, { key, value });
 
   ipcMain.on("overlay-select-ocr-area", () => {
     if (backend) {

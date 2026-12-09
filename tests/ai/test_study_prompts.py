@@ -203,3 +203,47 @@ def test_custom_question_may_use_general_language_knowledge(monkeypatch):
     assert "general knowledge of the language for readings" in prompt
     assert "using only the supplied dialogue" not in prompt
     assert "story facts rely only on the supplied dialogue" in prompt
+
+
+def test_context_window_follows_the_line_not_its_drifted_index():
+    # line.index counts from app start; after expired lines are dropped it no longer matches the position.
+    lines = [_line(100 + i, f"line{i}", i) for i in range(30)]
+    context = DialogueContextBuilder.build(lines, lines[15], 2)
+    assert "line13" in context and "line17" in context
+    assert "line12" not in context and "line18" not in context
+
+
+def _saved(line_id, text, timestamp, game="Game"):
+    return SimpleNamespace(id=line_id, line_text=text, timestamp=timestamp, game_name=game)
+
+
+def test_ai_context_reads_lines_the_live_log_already_dropped(monkeypatch):
+    from datetime import datetime
+
+    from GameSentenceMiner.ai import ai_prompting
+    from GameSentenceMiner.util.database.db import GameLinesTable
+    from GameSentenceMiner.util.text_log import GameLine
+
+    base = datetime(2026, 11, 11, 14, 0).timestamp()
+    saved = [_saved(f"id{i}", f"saved{i}", base + 20 * i) for i in range(40)]
+    current = GameLine(
+        id="id20", text="saved20", time=datetime.fromtimestamp(base + 400), prev=None, next=None, index=9000
+    )
+    unsaved = GameLine(
+        id="new", text="unsaved", time=datetime.fromtimestamp(base + 900), prev=None, next=None, scene="Game"
+    )
+    rows = {row.id: row for row in saved}
+    monkeypatch.setattr(GameLinesTable, "get", classmethod(lambda cls, line_id: rows.get(line_id)))
+    between = Mock(return_value=saved)
+    monkeypatch.setattr(GameLinesTable, "get_scene_lines_between", between)
+
+    lines, _ = ai_prompting._clip_context([unsaved], current, "Game")
+    assert [line.text for line in lines] == [f"saved{i}" for i in range(40)] + ["unsaved"]
+    assert lines[20] is current
+    assert between.call_args.args[0] == "Game"
+    context = DialogueContextBuilder.build(lines, current, 10)
+    assert "saved10" in context and "saved30" in context and "saved9" not in context
+
+    # A line that was never saved (e.g. excluded from stats) keeps the live log.
+    live = [unsaved]
+    assert ai_prompting._clip_context(live, SimpleNamespace(id="missing"), "Game")[0] is live

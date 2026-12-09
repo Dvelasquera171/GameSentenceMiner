@@ -59,8 +59,10 @@
       .join("\n");
   }
 
+  // Hover previews on the home page and in search autoplay with captions; only the video being watched counts.
   function readYouTube(doc) {
-    return joinTexts(Array.from(doc.querySelectorAll(".ytp-caption-window-container .ytp-caption-segment")));
+    const segments = Array.from(doc.querySelectorAll(".ytp-caption-window-container .ytp-caption-segment"));
+    return joinTexts(segments.filter((segment) => !segment.closest("ytd-video-preview, #video-preview, #inline-preview-player")));
   }
 
   function readManatanAnime(doc) {
@@ -246,6 +248,13 @@
     }
   }
 
+  // GSM mines Japanese: a line without kana or kanji (English captions, UI text) is not a reading line.
+  const JAPANESE_TEXT = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]/;
+
+  function isJapaneseLine(text) {
+    return JAPANESE_TEXT.test(String(text || ""));
+  }
+
   // --- Queue -------------------------------------------------------------------------------
 
   function enqueue(queue, lines, max = MAX_QUEUE) {
@@ -278,6 +287,7 @@
     cleanTitle,
     enqueue,
     hostOf,
+    isJapaneseLine,
     linesToRetry,
     normalizeSubtitleText,
     readAsbplayer,

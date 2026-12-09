@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 from typing import List, Optional
 
 from GameSentenceMiner.util.config.configuration import (
@@ -33,6 +34,53 @@ def _get_character_summary_service():
     return CharacterSummaryService
 
 
+# The live log only holds the replay-buffer window, so AI context is read from the database.
+CONTEXT_WINDOW_SECONDS = 12 * 3600
+
+
+def _clip_context(lines, current_line, game_title):
+    """A saved line's context is its clip's lines and the game it was captured in, not the live log."""
+    if getattr(current_line, "clip", None):
+        return current_line.clip.lines, current_line.scene or game_title
+    return _stored_context(lines, current_line), game_title
+
+
+def _stored_context(lines, current_line):
+    """Same-game lines saved around current_line plus any live line not saved yet; the live log if it was never saved."""
+    line_id = getattr(current_line, "id", None)
+    if not line_id:
+        return lines
+    try:
+        from GameSentenceMiner.util.database.db import GameLinesTable
+
+        row = GameLinesTable.get(line_id)
+        if row is None or not row.game_name or row.timestamp is None:
+            return lines
+        timestamp = float(row.timestamp)
+        rows = GameLinesTable.get_scene_lines_between(
+            row.game_name, timestamp - CONTEXT_WINDOW_SECONDS, timestamp + CONTEXT_WINDOW_SECONDS
+        )
+    except Exception as e:
+        logger.debug(f"AI context falls back to the live log: {e}")
+        return lines
+    stored = [
+        current_line
+        if saved.id == line_id
+        else GameLine(
+            id=saved.id,
+            text=saved.line_text or "",
+            time=datetime.fromtimestamp(float(saved.timestamp)),
+            prev=None,
+            next=None,
+            scene=saved.game_name or "",
+        )
+        for saved in rows
+    ]
+    stored_ids = {line.id for line in stored}
+    unsaved = [line for line in lines if line.id not in stored_ids and line.scene in ("", row.game_name)]
+    return sorted(stored + unsaved, key=lambda line: line.time)
+
+
 def get_ai_prompt_result(
     lines: List[GameLine],
     sentence: str,
@@ -41,6 +89,7 @@ def get_ai_prompt_result(
     force_refresh: bool = False,
     custom_prompt=None,
 ) -> str:
+    lines, game_title = _clip_context(lines, current_line, game_title)
     try:
         config = get_config()
         AIService, snapshot_config = _get_ai_service_components()
@@ -65,6 +114,7 @@ def get_ai_prompt_result(
 def get_sentence_analysis(
     lines, sentence, current_line, game_title="", mode="sentence", question="", history=None, context_lines=None
 ) -> str:
+    lines, game_title = _clip_context(lines, current_line, game_title)
     config = get_config()
     AIService, snapshot_config = _get_ai_service_components()
     service = AIService(config_snapshot=snapshot_config(config.ai, config.general), logger=logger)
@@ -152,7 +202,7 @@ def ai_config_changed(config: Ai, current: Optional[Ai]) -> bool:
         return True
     if config.top_p != current.top_p:
         return True
-    return False
+    return config.study_model != current.study_model
 
 
 def generate_character_summary(character_data: dict) -> Optional[str]:

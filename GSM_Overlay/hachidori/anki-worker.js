@@ -4,42 +4,30 @@ import { enrichAnkiNote } from "./anki-enrichment.js";
 import { createAnkiMediaStore } from "./anki-media.js";
 import { ankiTemplateMarkerNames } from "./anki-templates.js";
 import {
-  CAPTURE_FILENAMES, CAPTURE_LIMITS, MAX_LINKED_SCREENSHOT_BYTES, decodedBase64Length,
+  MAX_LINKED_SCREENSHOT_BYTES, decodedBase64Length,
   validateLinkedAnkiClientMedia,
 } from "./anki-client-media.js";
 
-function assertCapturePin(pin) {
-  if (!pin || typeof pin !== "object"
-      || typeof pin.token !== "string" || !pin.token || pin.token.length > 256
-      || typeof pin.captureSessionId !== "string" || !pin.captureSessionId || pin.captureSessionId.length > 256
-      || !["texthooker", "cue", "dom", "recent"].includes(pin.sourceKind)
-      || typeof pin.sourceLabel !== "string" || !pin.sourceLabel || pin.sourceLabel.length > 100
-      || typeof pin.partial !== "boolean"
-      || !Number.isFinite(pin.readyAtMs)
-      || !CAPTURE_FILENAMES.animation.test(pin.animationFilename)
-      || !CAPTURE_FILENAMES.audio.test(pin.audioFilename)) {
-    throw new Error("The captured-media pin is invalid or expired. Look up the text again.");
-  }
+// A note that was definitively not written leaves no media of its own behind.
+async function releaseCapturedMedia({ writeResources, invoke }) {
+  const filenames = [writeResources?.screenshotFilename, writeResources?.sentenceAudioFilename, writeResources?.gifFilename]
+    .filter(filename => typeof filename === "string" && filename !== "");
+  await Promise.all(filenames.map(filename => invoke("deleteMediaFile", { filename }, 10_000).catch(() => undefined)));
 }
 
-// A note that was definitively not written leaves no picture of its own behind.
-async function releaseScreenshot({ writeResources, invoke }) {
-  const filename = writeResources?.screenshotFilename;
-  if (typeof filename !== "string" || filename === "") return;
-  await invoke("deleteMediaFile", { filename }, 10_000);
-}
-
-function validateCapture({ request, prepared, capture: selected }) {
-  const media = prepared.config.mediaCapture;
-  if (!media?.enabled) throw new Error("Enable media capture in Settings before using captured-media markers.");
-  if (selected.requirements.includeAnimation && !media.includeAnimation) {
-    throw new Error("This note maps captured animation, but animation capture is disabled.");
-  }
-  if (selected.requirements.includeAudio && !media.includeCapturedAudio) {
-    throw new Error("This note maps captured audio, but captured-audio output is disabled.");
-  }
-  assertCapturePin(request.capturePin);
-}
+// Media the reader captures for one mining action. Each kind is held under its
+// own token until the note is written, then stored inside the queued write.
+const CAPTURED_MEDIA = {
+  screenshot: { requestKey: "screenshot", resourceKey: "screenshotFilename", label: "Screenshot",
+    reference: filename => `<img src="${filename}">`,
+    replaced: "the captured picture was replaced before this note was saved." },
+  "sentence-audio": { requestKey: "sentenceAudio", resourceKey: "sentenceAudioFilename", label: "Sentence audio",
+    reference: filename => `[sound:${filename}]`,
+    replaced: "the recorded line was replaced before this note was saved." },
+  gif: { requestKey: "gif", resourceKey: "gifFilename", label: "GIF",
+    reference: filename => `<img src="${filename}">`,
+    replaced: "the recorded GIF was replaced before this note was saved." },
+};
 
 export function createAnkiWorkerService({
   gateway,
@@ -47,10 +35,8 @@ export function createAnkiWorkerService({
   readDictionaries,
   engine,
   offscreen,
-  capture = null,
   duplicateIndex,
 }) {
-  const confirmedCaptureUploads = new Map();
   const linkedClientMedia = new WeakMap();
   const linkedClientPreflights = new WeakSet();
   const ankiMediaStore = createAnkiMediaStore();
@@ -87,112 +73,72 @@ export function createAnkiWorkerService({
     });
   };
   const render = (request, templates, audio, resources) => offscreen({ type: "hd_anki_fields", request, templates, audio,
-    dictionaryPaths: resources.dictionaryPaths });
+    dictionaryPaths: resources.dictionaryPaths, compactGlossary: resources.compactGlossary === true });
 
-  async function captureRequest(type, fields) {
-    if (typeof capture !== "function") throw new Error("The captured-media host is unavailable.");
-    const reply = await capture({ type, ...fields });
-    if (!reply || reply.ok === false) throw new Error(reply?.error || "The captured-media host did not reply.");
-    return reply;
-  }
-
-  async function uploadCaptureAsset(kind, expectedFilename, metadata, { request, invoke, configKey }) {
-    if (!metadata || metadata.filename !== expectedFilename
-        || !Number.isSafeInteger(metadata.byteLength) || metadata.byteLength < 1
-        || metadata.byteLength > CAPTURE_LIMITS[kind]) {
-      throw new Error(`The encoded captured ${kind} is invalid or exceeds its size limit.`);
-    }
-    // An upload confirmed by one Anki endpoint says nothing about another.
-    const uploadKey = `${request.captureJobId}:${configKey}:${kind}`;
-    if (confirmedCaptureUploads.get(uploadKey) === expectedFilename) return;
-    const asset = isLinkedSubmission(request)
-      ? metadata
-      : await captureRequest("hd_capture_asset", { jobId: request.captureJobId, kind });
-    const byteLength = decodedBase64Length(asset.data);
-    if (asset.filename !== expectedFilename || byteLength !== metadata.byteLength
-        || byteLength > CAPTURE_LIMITS[kind]) {
-      throw new Error(`The captured ${kind} payload changed during preparation.`);
-    }
-    await currentGeneration(request);
-    const stored = await invoke("storeMediaFile", {
-      filename: expectedFilename,
-      data: asset.data,
-      deleteExisting: false,
-    }, 30_000);
-    if (stored !== expectedFilename) {
-      throw new Error(`Anki stored the captured ${kind} under a different filename.`);
-    }
-    confirmedCaptureUploads.set(uploadKey, expectedFilename);
-  }
-
-  // One pending viewport picture at a time: a later capture supersedes an
+  // One pending item of each kind at a time: a later capture supersedes an
   // earlier one, and a note that is written consumes it. Nothing is uploaded
   // until then, so a rejected note leaves no unreferenced media in Anki.
-  let pendingScreenshot = null;
+  const pendingMedia = { screenshot: null, "sentence-audio": null, gif: null };
   let screenshotRequestToken = null;
 
   // Stored inside the queued write, once the generation, configuration and
   // duplicate decisions have been made. A refused upload is a warning, and the
-  // fields that referenced the picture are emptied so the note never points at
-  // an image Anki does not have.
-  async function storePendingScreenshot({ request, appliedFields, invoke }) {
-    const filename = request.screenshot?.filename;
-    if (typeof filename !== "string" || filename === "") return { warnings: [] };
-    const reference = `<img src="${filename}">`;
+  // fields that referenced the media are emptied so the note never points at
+  // a file Anki does not have.
+  async function storePendingMedia(kind, { request, appliedFields, invoke }) {
+    const { requestKey, label, reference: referenceFor, replaced } = CAPTURED_MEDIA[kind];
+    const filename = request[requestKey]?.filename;
+    if (typeof filename !== "string" || filename === "") return {};
+    const reference = referenceFor(filename);
     const fields = Object.keys(appliedFields).filter(field => appliedFields[field].includes(reference));
     if (fields.length === 0) {
-      // The fields this note actually applies keep their existing picture, so the
-      // one that was captured for it is released rather than left held.
-      if (!isLinkedSubmission(request) && pendingScreenshot?.token === request.screenshot.token) pendingScreenshot = null;
-      return { warnings: [] };
+      // The fields this note actually applies keep their existing media, so
+      // what was captured for it is released rather than left held.
+      if (!isLinkedSubmission(request) && pendingMedia[kind]?.token === request[requestKey].token) pendingMedia[kind] = null;
+      return {};
     }
-    const withoutPicture = reason => {
+    const without = reason => {
       // Pronunciation enrichment renders this request again after the note is
-      // saved; keep that render from restoring a picture that was not stored.
-      request.captureUnavailable = [...(request.captureUnavailable ?? []), "screenshot"];
+      // saved; keep that render from restoring media that was not stored.
+      request.captureUnavailable = [...(request.captureUnavailable ?? []), kind];
       for (const field of fields) appliedFields[field] = appliedFields[field].replaceAll(reference, "");
-      return { warnings: [`Screenshot: ${reason}`] };
+      return { warning: `${label}: ${reason}` };
     };
     const pending = isLinkedSubmission(request)
-      ? linkedClientMedia.get(request)?.screenshot
-      : pendingScreenshot;
-    // Only this note's own picture is consumed: another Add's newer capture is
+      ? linkedClientMedia.get(request)?.[requestKey]
+      : pendingMedia[kind];
+    // Only this note's own media is consumed: another Add's newer capture is
     // left where it is rather than taken away from it.
-    if (!pending || pending.token !== request.screenshot.token || pending.filename !== filename) {
-      return withoutPicture("the captured picture was replaced before this note was saved.");
+    if (!pending || pending.token !== request[requestKey].token || pending.filename !== filename) {
+      return without(replaced);
     }
-    if (!isLinkedSubmission(request)) pendingScreenshot = null;
+    if (!isLinkedSubmission(request)) pendingMedia[kind] = null;
     try {
       const stored = await invoke("storeMediaFile", { filename, data: pending.data, deleteExisting: false }, 30_000);
       if (stored !== filename) throw new Error("Anki stored it under a different filename.");
     } catch (error) {
       // The store may have happened even though its answer did not arrive, and
-      // the note is about to be written without the picture: take it back out.
-      await releaseScreenshot({ writeResources: { screenshotFilename: filename }, invoke }).catch(() => undefined);
-      return withoutPicture(error.message);
+      // the note is about to be written without the media: take it back out.
+      await releaseCapturedMedia({ writeResources: { [CAPTURED_MEDIA[kind].resourceKey]: filename }, invoke });
+      return without(error.message);
     }
-    return { warnings: [], screenshotFilename: filename };
+    return { filename };
   }
 
-  async function prepareCapture(context) {
-    const screenshot = await storePendingScreenshot(context);
-    let clip;
-    try {
-      clip = await prepareClipCapture(context);
-    } catch (error) {
-      // No note will be written, and this rejection never reaches the caller's
-      // own cleanup, so the picture is taken back out here.
-      await releaseScreenshot({ writeResources: screenshot, invoke: context.invoke }).catch(() => undefined);
-      throw error;
-    }
-    if (clip === null) {
-      return screenshot.warnings.length === 0 && screenshot.screenshotFilename === undefined ? null : screenshot;
-    }
-    return { ...clip, ...screenshot, warnings: [...clip.warnings, ...screenshot.warnings] };
+  async function storePendingScreenshot(context) {
+    const screenshot = await storePendingMedia("screenshot", context);
+    const sentenceAudio = await storePendingMedia("sentence-audio", context);
+    const gif = await storePendingMedia("gif", context);
+    return {
+      warnings: [screenshot.warning, sentenceAudio.warning, gif.warning].filter(Boolean),
+      ...(screenshot.filename ? { screenshotFilename: screenshot.filename } : {}),
+      ...(sentenceAudio.filename ? { sentenceAudioFilename: sentenceAudio.filename } : {}),
+      ...(gif.filename ? { gifFilename: gif.filename } : {}),
+    };
   }
 
   async function prepareWrite(context) {
-    const captureResources = await prepareCapture(context);
+    const screenshot = await storePendingScreenshot(context);
     try {
       await ankiMediaStore.prepare({
         ...context,
@@ -200,61 +146,10 @@ export function createAnkiWorkerService({
         validate: () => currentGeneration(context.request),
       });
     } catch (error) {
-      await releaseScreenshot({ writeResources: captureResources, invoke: context.invoke }).catch(() => undefined);
+      await releaseCapturedMedia({ writeResources: screenshot, invoke: context.invoke });
       throw error;
     }
-    return captureResources;
-  }
-
-  async function prepareClipCapture(context) {
-    const { appliedFields, capture: selected, request } = context;
-    await currentGeneration(request);
-    if (!selected) return null;
-    assertCapturePin(request.capturePin);
-    if (typeof request.captureJobId !== "string" || !request.captureJobId || request.captureJobId.length > 256) {
-      throw new Error("Encode the pinned clip before submitting this note.");
-    }
-    const supplied = linkedClientMedia.get(request)?.capture;
-    const status = isLinkedSubmission(request)
-      ? { state: "ready", warnings: supplied?.warnings, assets: supplied?.assets }
-      : await captureRequest("hd_capture_job_status", { jobId: request.captureJobId });
-    if (status.state === "finishing") throw new Error("The selected clip is still finishing.");
-    if (status.state === "encoding") throw new Error("The selected clip is still encoding.");
-    if (status.state !== "ready") throw new Error(status.error || "The selected clip could not be encoded.");
-
-    const kinds = [
-      ["animation", "includeAnimation", request.capturePin.animationFilename],
-      ["audio", "includeAudio", request.capturePin.audioFilename],
-    ];
-    for (const [kind, requirement, expectedFilename] of kinds) {
-      if (!selected.requirements[requirement]) continue;
-      if (!Object.values(appliedFields).some(value => value.includes(expectedFilename))) {
-        throw new Error(`The applied note fields do not reference the captured ${kind}.`);
-      }
-      await uploadCaptureAsset(kind, expectedFilename, status.assets?.[kind], context);
-    }
-    return {
-      captureJobId: request.captureJobId,
-      linkedClient: isLinkedSubmission(request),
-      warnings: Array.isArray(status.warnings)
-        ? status.warnings.filter(value => typeof value === "string").map(value => value.slice(0, 500)) : [],
-    };
-  }
-
-  async function completeCapture({ writeResources }) {
-    const jobId = writeResources?.captureJobId;
-    if (!jobId) return;
-    if (!writeResources.linkedClient) await captureRequest("hd_capture_complete", { jobId });
-    for (const key of confirmedCaptureUploads.keys()) {
-      if (key.startsWith(`${jobId}:`)) confirmedCaptureUploads.delete(key);
-    }
-  }
-
-  async function beforeMutation({ request, writeResources }) {
-    await currentGeneration(request);
-    if (!writeResources?.captureJobId || writeResources.linkedClient) return;
-    const status = await captureRequest("hd_capture_job_status", { jobId: writeResources.captureJobId });
-    if (status.state !== "ready") throw new Error(status.error || "The captured-media export was cancelled or expired.");
+    return screenshot;
   }
 
   const mining = createAnkiMiningService({ gateway,
@@ -265,7 +160,12 @@ export function createAnkiWorkerService({
       return {
         ...template,
         audioSources: options.audioSources.filter(source => source.enabled),
-        mediaCapture: options.mediaCapture,
+        // Part of the checked configuration, so toggling Smaller Anki cards
+        // between a preflight and Add refuses the stale Add.
+        compactGlossary: options.experimental.smallerAnkiCards === true,
+        // Likewise for the experimental Netflix mining switch, which decides
+        // whether a Netflix request gets its sentence audio.
+        netflixMining: options.experimental.netflixMining === true,
       };
     },
     buildFields: async (request, current, { preflight = false } = {}) => {
@@ -275,7 +175,8 @@ export function createAnkiWorkerService({
       await currentGeneration(request);
       const dictionaries = await readDictionaries();
       const resources = { dictionaryPaths: Object.fromEntries(dictionaries.filter(item => item.enabled !== false)
-        .map(item => [item.title, item.path])), audioPrepared: false, audio: null, deferDuplicateCheck: false };
+        .map(item => [item.title, item.path])), compactGlossary: current.config.compactGlossary === true,
+        audioPrepared: false, audio: null, deferDuplicateCheck: false };
       const first = current.resolved.templates[current.discovery.fields[0]];
       if (ankiTemplateMarkerNames(first.value).includes("audio") && current.config.audioSources.length) {
         // Audio in the first field is part of Anki's duplicate identity. A
@@ -299,9 +200,8 @@ export function createAnkiWorkerService({
       const built = await render(request, current.resolved.templates, pronunciation, resources);
       return { ...resources, ...built };
     },
-    validateCapture,
     beforeWrite: prepareWrite,
-    beforeMutation,
+    beforeMutation: ({ request }) => currentGeneration(request),
     preflightExtra: async ({ request, prepared, applied }) => {
       if (!linkedClientPreflights.has(request)) return {};
       if (prepared.resources.clientSpeech) return { clientSpeech: prepared.resources.clientSpeech };
@@ -320,8 +220,7 @@ export function createAnkiWorkerService({
         return {};
       }
     },
-    afterConfirmed: completeCapture,
-    afterRejected: releaseScreenshot,
+    afterRejected: releaseCapturedMedia,
     duplicateIndex,
     enrich: context => enrichAnkiNote(context, {
       audio,
@@ -343,11 +242,12 @@ export function createAnkiWorkerService({
   async function screenshot(captureViewport, templateId) {
     const token = crypto.randomUUID();
     screenshotRequestToken = token;
-    const { anki } = await readOptions();
+    const options = await readOptions();
+    const { anki } = options;
     const template = globalThis.HDReaderOptions.ankiTemplateConfig(anki, templateId);
     if (template === null) throw new Error("The selected Anki Template is no longer available.");
     if (template.captureScreenshot !== true) throw new Error("Screenshots when mining are turned off in Settings.");
-    const dataUrl = await captureViewport();
+    const dataUrl = await captureViewport(options);
     // Capture retries can complete out of order. Only the latest request may
     // publish its bytes, even if a newer picture has already been consumed.
     if (screenshotRequestToken !== token) throw new Error("A newer capture replaced this screenshot request.");
@@ -358,26 +258,70 @@ export function createAnkiWorkerService({
     if (byteLength === null || byteLength > MAX_LINKED_SCREENSHOT_BYTES) {
       throw new Error("This page produced no screenshot or exceeded the 6 MiB screenshot limit.");
     }
-    pendingScreenshot = { token, filename: `hachidori-screenshot-${crypto.randomUUID()}.jpg`, data };
-    return { token: pendingScreenshot.token, filename: pendingScreenshot.filename };
+    pendingMedia.screenshot = { token, filename: `hachidori-screenshot-${crypto.randomUUID()}.jpg`, data };
+    return { token: pendingMedia.screenshot.token, filename: pendingMedia.screenshot.filename };
+  }
+
+  // Experimental Netflix mining: the WAV of the subtitle line the reader just
+  // had replayed and recorded. Like the screenshot it is held here and stored
+  // only inside the note's write.
+  async function sentenceAudio(data, templateId) {
+    const options = await readOptions();
+    if (options.experimental.netflixMining !== true) throw new Error("Netflix mining is turned off in Settings.");
+    if (globalThis.HDReaderOptions.ankiTemplateConfig(options.anki, templateId) === null) {
+      throw new Error("The selected Anki Template is no longer available.");
+    }
+    if (decodedBase64Length(data) === null || !data.startsWith("UklG")) {
+      throw new Error("The recording produced no WAV audio.");
+    }
+    const held = { token: crypto.randomUUID(), filename: `hachidori-sentence-audio-${crypto.randomUUID()}.wav`, data };
+    pendingMedia["sentence-audio"] = held;
+    return { token: held.token, filename: held.filename };
+  }
+
+  // Experimental Netflix mining: the animated GIF of the subtitle line the
+  // reader just had replayed and recorded. Held here and stored only inside
+  // the note's write, exactly like the screenshot and the WAV.
+  async function gifImage(data, templateId) {
+    const options = await readOptions();
+    if (options.experimental.netflixMining !== true) throw new Error("Netflix mining is turned off in Settings.");
+    if (globalThis.HDReaderOptions.ankiTemplateConfig(options.anki, templateId) === null) {
+      throw new Error("The selected Anki Template is no longer available.");
+    }
+    // GIF87a/GIF89a both base64-encode to the "R0lG" prefix.
+    if (decodedBase64Length(data) === null || !data.startsWith("R0lG")) {
+      throw new Error("The recording produced no GIF image.");
+    }
+    const held = { token: crypto.randomUUID(), filename: `hachidori-gif-${crypto.randomUUID()}.gif`, data };
+    pendingMedia.gif = held;
+    return { token: held.token, filename: held.filename };
   }
 
   // An abandoned or definitively rejected submission releases only its own
   // pending bytes; uploaded media has a separate write-outcome cleanup path.
+  // Tokens are unique across kinds, so one discard serves every capture.
   function discardScreenshot(request) {
-    if (pendingScreenshot !== null && pendingScreenshot.token === request?.token) pendingScreenshot = null;
+    for (const kind of Object.keys(pendingMedia)) {
+      if (pendingMedia[kind] !== null && pendingMedia[kind].token === request?.token) pendingMedia[kind] = null;
+    }
     return { discarded: true };
   }
 
   async function submitRequest(request) {
     try {
       const result = await mining.submit(request);
-      if (["duplicate", "invalid"].includes(result.state)) discardScreenshot(request.screenshot);
+      if (["duplicate", "invalid"].includes(result.state)) {
+        discardScreenshot(request.screenshot);
+        discardScreenshot(request.sentenceAudio);
+        discardScreenshot(request.gif);
+      }
       return result;
     } catch (error) {
       // The mining service reports a possibly sent mutation as uncertain;
       // a rejection here confirms that its note write never happened.
       discardScreenshot(request.screenshot);
+      discardScreenshot(request.sentenceAudio);
+      discardScreenshot(request.gif);
       throw error;
     }
   }
@@ -456,54 +400,25 @@ export function createAnkiWorkerService({
   async function clientMedia(request) {
     const value = {};
     if (request?.screenshot && !request.captureUnavailable?.includes("screenshot")) {
-      const screenshot = pendingScreenshot;
+      const screenshot = pendingMedia.screenshot;
       if (!screenshot || screenshot.token !== request.screenshot.token
           || screenshot.filename !== request.screenshot.filename) {
         throw new Error("The screenshot was replaced before it could be sent to the linked Hachidori.");
       }
       value.screenshot = { token: screenshot.token, filename: screenshot.filename, data: screenshot.data };
     }
-    if (typeof request?.captureJobId === "string" && request.captureJobId !== "") {
-      assertCapturePin(request.capturePin);
-      const status = await captureRequest("hd_capture_job_status", { jobId: request.captureJobId });
-      if (status.state === "finishing") throw new Error("The selected clip is still finishing.");
-      if (status.state === "encoding") throw new Error("The selected clip is still encoding.");
-      if (status.state !== "ready") throw new Error(status.error || "The selected clip could not be encoded.");
-      const assets = {};
-      for (const kind of ["animation", "audio"]) {
-        const metadata = status.assets?.[kind];
-        if (!metadata) continue;
-        const asset = await captureRequest("hd_capture_asset", { jobId: request.captureJobId, kind });
-        assets[kind] = { filename: asset.filename, byteLength: metadata.byteLength, data: asset.data };
-      }
-      value.capture = {
-        jobId: request.captureJobId,
-        warnings: Array.isArray(status.warnings)
-          ? status.warnings.filter(warning => typeof warning === "string")
-            .map(warning => warning.slice(0, 500)).slice(0, 64)
-          : [],
-        assets,
-      };
-    }
     if (request?.clientSpeech) value.speech = await clientSpeech(request);
     return validateLinkedAnkiClientMedia(request, value);
   }
 
-  async function settleClientMedia(request, state) {
+  async function settleClientMedia(request) {
     discardScreenshot(request?.screenshot);
-    const jobId = request?.captureJobId;
-    if (typeof jobId !== "string" || jobId === "") return { settled: true };
-    if (["added", "updated"].includes(state)) {
-      await captureRequest("hd_capture_complete", { jobId });
-    } else if (["duplicate", "invalid"].includes(state)) {
-      await captureRequest("hd_capture_cancel", { jobId });
-    }
     return { settled: true };
   }
 
   return { ...mining, preflightClient, preflightClientSpeech, submit: submitRequest, submitClient,
     clientMedia, settleClientMedia,
-    screenshot, discardScreenshot, async maturity(request) {
+    screenshot, discardScreenshot, sentenceAudio, gifImage, async maturity(request) {
     try {
       const options = await readOptions();
       return { mature: options.definitionBlurAnkiMature === true
@@ -512,5 +427,15 @@ export function createAnkiWorkerService({
       // Missing local evidence never prevents dictionary lookup.
       return { mature: false };
     }
-  } };
+  },
+    // Page-wide word status (#520): the first Template's cached index rows, read
+    // locally without contacting Anki. The reader reconciles against revision.
+    async wordStatus(request) {
+      const headwords = request?.headwords;
+      if (!Array.isArray(headwords) || headwords.some(headword => typeof headword !== "string")) {
+        throw new Error("Word status requires an array of headwords.");
+      }
+      const options = await readOptions();
+      return duplicateIndex.statuses(options.anki, headwords);
+    } };
 }

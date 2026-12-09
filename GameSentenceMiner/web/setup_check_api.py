@@ -201,8 +201,9 @@ def check_browser_connect(last: dict | None, now: float | None = None) -> Check:
             "browser_connect",
             title,
             STATUS_SKIP,
-            "No browser lines since GSM started. Only needed for YouTube, anime or manga in the browser.",
-            "Load the gsm_connect folder as a browser extension (see gsm_connect/README.md).",
+            "No browser lines since GSM started. Lines arrive once you watch a video with Japanese subtitles "
+            "or read manga in the browser.",
+            "Not installed yet? GSM → Set up this PC… installs the GSM Connect add-on in Firefox.",
         )
     age = max(0, int((now or time.time()) - float(last.get("at") or 0)))
     return Check(
@@ -594,9 +595,10 @@ def register_setup_check_routes(app):
     @app.route("/api/setup-check", methods=["GET"])
     def setup_check_api():
         from GameSentenceMiner.util import yomitan_sync
+        from GameSentenceMiner.web import pc_setup_checks
 
         result = run_checks(
             run_ai_test=_truthy(request.args.get("ai_test")),
-            extra_checks=[yomitan_sync.setup_checks],
+            extra_checks=[yomitan_sync.setup_checks, pc_setup_checks.setup_checks],
         )
         return jsonify(result), 200

@@ -90,6 +90,7 @@ function ownsAttempt(current, source, token) {
 export function createAnkiDuplicateIndex({
   fetchRows,
   lookupLive,
+  lookupLiveMany,
   readOptions,
   readState,
   updateState,
@@ -99,6 +100,8 @@ export function createAnkiDuplicateIndex({
 }) {
   let snapshot = null;
   let rows = new Map();
+  // The revision of the rows held here; every row change installs both.
+  let rowRevision = 0;
   let active = null;
   // The reservation this worker made most recently. A stored attempt that has
   // no recorded outcome and was not reserved here belongs to a worker that
@@ -108,14 +111,13 @@ export function createAnkiDuplicateIndex({
   let controlTail = Promise.resolve();
   let suspended = false;
   const liveLookups = new Map();
-  const hydrate = readState().then(value => {
-    snapshot = cacheState(value).snapshot;
-    rows = rowMap(snapshot);
-  }).catch(reportError);
+  const hydrate = readState().then(install).catch(reportError);
 
   function install(value) {
-    snapshot = cacheState(value).snapshot;
+    const state = cacheState(value);
+    snapshot = state.snapshot;
     rows = rowMap(snapshot);
+    rowRevision = state.rowRevision;
   }
 
   function control(job) {
@@ -313,6 +315,33 @@ export function createAnkiDuplicateIndex({
     return { ...await operation, cached: false };
   }
 
+  // A popup's entries for one Template: snapshot hits answer locally, and the
+  // misses share one live lookup, one per word key. Found rows are recorded as
+  // `find` records them; a true miss still leaves no negative row.
+  async function findMany(config, expressions, invoke) {
+    const found = await Promise.all(expressions.map(expression => local(config, expression)));
+    const misses = new Map();
+    found.forEach(({ source, wordKey, cached }, index) => {
+      if (source !== null && wordKey !== null && !cached && !misses.has(wordKey)) misses.set(wordKey, expressions[index]);
+    });
+    const live = new Map();
+    if (misses.size) {
+      const [{ source }] = found;
+      const values = await lookupLiveMany(source, [...misses.values()], invoke);
+      if (!Array.isArray(values) || values.length !== misses.size) {
+        throw new Error("Anki returned an invalid duplicate lookup result.");
+      }
+      [...misses.keys()].forEach((wordKey, position) => live.set(wordKey, normalizedLookup(values[position], wordKey)));
+      // The control queue still writes the rows one at a time, in this order.
+      await Promise.all([...live].filter(([, value]) => value.noteIds.length).map(([wordKey, value]) =>
+        updateRow(source, wordKey, () => ({ mature: value.mature, noteIds: value.noteIds }))));
+    }
+    return found.map(({ wordKey, mature, noteIds, cached }) => {
+      const value = live.get(wordKey);
+      return value ? { ...value, noteIds: [...value.noteIds], cached: false } : { wordKey, mature, noteIds, cached };
+    });
+  }
+
   return {
     reconcile,
     suspend,
@@ -323,6 +352,7 @@ export function createAnkiDuplicateIndex({
       return { wordKey: result.wordKey, mature: result.mature, noteIds: result.noteIds, cached: result.cached };
     },
     lookup: (config, expression, invoke) => find(config, expression, invoke, false),
+    lookupMany: findMany,
     repair: (config, expression, invoke) => find(config, expression, invoke, true),
     async recordWrite(config, expression, noteId, { mature = false } = {}) {
       if (!positiveId(noteId)) throw new Error("Anki returned an invalid written note ID.");
@@ -338,6 +368,26 @@ export function createAnkiDuplicateIndex({
       if (source === null || wordKey === null) return false;
       await hydrate;
       return snapshot?.sourceKey === source.key && rows.get(wordKey)?.mature === true;
+    },
+    // A page's headwords, keyed only by the first Template's cached rows and
+    // answered from memory like `has`, with the revision of those same rows.
+    // A source with no cached snapshot is unavailable (null), not a page of
+    // unknown words.
+    async statuses(config, headwords) {
+      const source = await ankiIndexSource(config);
+      await hydrate;
+      if (source === null || snapshot?.sourceKey !== source.key) {
+        return { revision: rowRevision, statuses: null };
+      }
+      return {
+        revision: rowRevision,
+        statuses: headwords.map(headword => {
+          const wordKey = ankiWordKey(headword);
+          const row = wordKey === null ? null : rows.get(wordKey) ?? null;
+          if (row === null) return "unknown";
+          return row.mature ? "known" : "learning";
+        }),
+      };
     },
   };
 }

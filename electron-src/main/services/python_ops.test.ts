@@ -285,3 +285,23 @@ describe('locked environment validation', () => {
         expect(mockMarkSynced).not.toHaveBeenCalled();
     });
 });
+
+describe('dev backend editable check', () => {
+    it('accepts the checkout and rejects an installed copy', async () => {
+        const { backendIsThisCheckout } = await import('./python_ops.js');
+        const project = 'D:/Projects/GameSentenceMiner';
+        expect(backendIsThisCheckout('D:/Projects/GameSentenceMiner/GameSentenceMiner', project)).toBe(true);
+        expect(backendIsThisCheckout('d:/projects/gamesentenceminer/GameSentenceMiner', project)).toBe(true);
+        expect(
+            backendIsThisCheckout('C:/Users/me/AppData/Roaming/GameSentenceMiner/python_venv/Lib/site-packages/GameSentenceMiner', project)
+        ).toBe(false);
+        expect(backendIsThisCheckout('', project)).toBe(false);
+    });
+
+    it('reinstalls editable only when the backend is not this checkout', async () => {
+        const { ensureDevBackendIsEditable } = await import('./python_ops.js');
+        mockExecFileAsync.mockResolvedValueOnce({ stdout: 'C:/Users/Tester/GSM/GameSentenceMiner/GameSentenceMiner\n', stderr: '' });
+        await expect(ensureDevBackendIsEditable('C:/venv/Scripts/python.exe')).resolves.toBe(false);
+        expect(mockSpawn).not.toHaveBeenCalled();
+    });
+});

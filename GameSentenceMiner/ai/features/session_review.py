@@ -24,6 +24,9 @@ from GameSentenceMiner.ai.prompts import session_review as prompts
 DEFAULT_CHUNK_CHARS = 6000
 MAX_CANDIDATES_PER_CHUNK = 6
 MAX_HIGHLIGHTS = 12
+MAX_GRAMMAR_PER_CHUNK = 8
+MAX_GRAMMAR_POINTS = 20
+GRAMMAR_LEVELS = ("N3", "N2", "N1")
 QUIZ_CHARS_PER_QUESTION = 1200
 QUIZ_MIN_QUESTIONS = 4
 QUIZ_MAX_QUESTIONS = 30
@@ -77,6 +80,19 @@ class Highlight:
 
 
 @dataclass
+class GrammarPoint:
+    """An N3+ construction the session used, e.g. とは言え, which is easy to read word by word."""
+
+    line_id: str = ""
+    quote: str = ""
+    pattern: str = ""
+    jlpt: str = ""
+    meaning_ja: str = ""
+    meaning_en: str = ""
+    note_en: str = ""
+
+
+@dataclass
 class QuizQuestion:
     id: str
     kind: str
@@ -113,6 +129,7 @@ class SessionReviewResult:
     digests: List[dict]
     line_count: int
     char_count: int
+    grammar: List[GrammarPoint] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         data = asdict(self)
@@ -189,6 +206,15 @@ def _highlight_from_dict(data: dict) -> Highlight:
     return Highlight(**{k: (v if v is not None else "") for k, v in fields.items()})
 
 
+def _grammar_from_dict(data: dict) -> Optional[GrammarPoint]:
+    """None for N5/N4 or unlabeled points: the list is for grammar above the learner's level."""
+    fields = {k: str(v or "").strip() for k, v in data.items() if k in GrammarPoint.__dataclass_fields__}
+    fields["jlpt"] = fields.get("jlpt", "").upper().replace("JLPT", "").strip()
+    if fields["jlpt"] not in GRAMMAR_LEVELS or not fields.get("pattern") or not fields.get("quote"):
+        return None
+    return GrammarPoint(**fields)
+
+
 _QUOTE_EDGES = "「」『』“”\"'（）()。、！？!?…‥ 　"
 
 
@@ -212,6 +238,25 @@ def _quote_in_line(quote: str, line_text: str) -> bool:
     return True
 
 
+def anchor_quotes(items: Sequence, lines: Sequence[ReviewLine]) -> tuple[list, int, int]:
+    """Keep items (with .line_id/.quote) that quote a real line; repair a wrong line_id, drop invented quotes."""
+    by_id = {ln.id: ln for ln in lines}
+    kept, relinked, dropped = [], 0, 0
+    for item in items:
+        line = by_id.get(item.line_id)
+        if line is not None and _quote_in_line(item.quote, line.text):
+            kept.append(item)
+            continue
+        match = next((ln for ln in lines if _quote_in_line(item.quote, ln.text)), None)
+        if match is None:
+            dropped += 1
+            continue
+        item.line_id = match.id
+        relinked += 1
+        kept.append(item)
+    return kept, relinked, dropped
+
+
 def check_consistency(
     highlights: Sequence[Highlight], quiz: Sequence[QuizQuestion], lines: Sequence[ReviewLine]
 ) -> tuple[List[Highlight], List[QuizQuestion], dict]:
@@ -222,20 +267,8 @@ def check_consistency(
     unless that would leave no questions (then their invalid ids are cleared instead).
     """
     by_id = {ln.id: ln for ln in lines}
-    kept_highlights: List[Highlight] = []
-    notes = {"highlights_relinked": 0, "highlights_dropped": 0, "questions_dropped": 0}
-    for highlight in highlights:
-        line = by_id.get(highlight.line_id)
-        if line is not None and _quote_in_line(highlight.quote, line.text):
-            kept_highlights.append(highlight)
-            continue
-        match = next((ln for ln in lines if _quote_in_line(highlight.quote, ln.text)), None)
-        if match is None:
-            notes["highlights_dropped"] += 1
-            continue
-        highlight.line_id = match.id
-        notes["highlights_relinked"] += 1
-        kept_highlights.append(highlight)
+    kept_highlights, relinked, dropped = anchor_quotes(highlights, lines)
+    notes = {"highlights_relinked": relinked, "highlights_dropped": dropped, "questions_dropped": 0}
 
     cleaned: List[QuizQuestion] = []
     unsupported: List[QuizQuestion] = []
@@ -339,12 +372,14 @@ class SessionReviewGenerator:
                 chunk_index=index,
                 chunk_total=total,
                 max_candidates=MAX_CANDIDATES_PER_CHUNK,
+                max_grammar=MAX_GRAMMAR_PER_CHUNK,
                 dialogue=format_dialogue(chunk),
             ),
         )
         digest = self._call(prompt, "session_review_digest", DIGEST_MAX_TOKENS)
         digest.setdefault("summary_ja", "")
         digest["candidates"] = [c for c in _as_list(digest.get("candidates")) if isinstance(c, dict)]
+        digest["grammar"] = [g for g in _as_list(digest.get("grammar")) if isinstance(g, dict)]
         return digest
 
     def merge_digests(self, digests: Sequence[dict], game_title: str) -> dict:
@@ -353,6 +388,7 @@ class SessionReviewGenerator:
             **self._values(
                 game_title=game_title,
                 max_highlights=MAX_HIGHLIGHTS,
+                max_grammar=MAX_GRAMMAR_POINTS,
                 digests=json.dumps(list(digests), ensure_ascii=False, indent=1),
             ),
         )
@@ -512,6 +548,11 @@ class SessionReviewGenerator:
 
         highlights = [_highlight_from_dict(h) for h in _as_list(merged.get("highlights")) if isinstance(h, dict)]
         highlights, quiz, notes = check_consistency(highlights, quiz, lines)
+        grammar = [
+            g for g in (_grammar_from_dict(d) for d in _as_list(merged.get("grammar")) if isinstance(d, dict)) if g
+        ]
+        grammar, notes["grammar_relinked"], notes["grammar_dropped"] = anchor_quotes(grammar, lines)
+        grammar = grammar[:MAX_GRAMMAR_POINTS]
         if any(notes.values()) and self.logger is not None:
             self.logger.info(f"Session review consistency pass: {notes}")
 
@@ -526,6 +567,7 @@ class SessionReviewGenerator:
             digests=digests,
             line_count=len(lines),
             char_count=char_count,
+            grammar=grammar,
         )
 
 

@@ -389,6 +389,38 @@ export function getProjectPath(): string {
     return path.resolve(getResourcesDir());
 }
 
+// Finds the backend package without importing it (its __init__ starts logging).
+const FIND_BACKEND_DIR = 'import importlib.util as u, os; s = u.find_spec("GameSentenceMiner"); print(os.path.dirname(s.origin) if s and s.origin else "")';
+
+export function backendIsThisCheckout(foundDir: string, projectPath: string): boolean {
+    if (!foundDir.trim()) return false;
+    const norm = (dir: string) => path.resolve(dir).toLowerCase();
+    return norm(foundDir) === norm(path.join(projectPath, 'GameSentenceMiner'));
+}
+
+/**
+ * In dev the backend must run this checkout. A regular install is a copy made when the
+ * dependencies last changed, so later code edits would silently never run. Returns true
+ * when it had to (re)install.
+ */
+export async function ensureDevBackendIsEditable(pythonPath: string): Promise<boolean> {
+    const projectPath = getProjectPath();
+    const env = getSanitizedPythonEnv();
+    let foundDir = '';
+    try {
+        const { stdout } = await execFileAsync(pythonPath, ['-c', FIND_BACKEND_DIR], { env, cwd: path.dirname(pythonPath) });
+        foundDir = stdout.toString().trim();
+    } catch {
+        foundDir = '';
+    }
+    if (backendIsThisCheckout(foundDir, projectPath)) return false;
+    await runCommand(pythonPath, ['-m', 'uv', 'pip', 'install', '--python', pythonPath, '--no-deps', '-e', projectPath], true, true, 'Dev backend: ', {
+        env: { VIRTUAL_ENV: getVenvDirFromPythonPath(pythonPath) },
+        suppressOutput: true,
+    });
+    return true;
+}
+
 /**
  * Read the GSM backend version pinned in the bundled pyproject.toml. This is the
  * version shipped with this Electron release; the backend stays locked to it.

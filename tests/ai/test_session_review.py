@@ -387,3 +387,45 @@ def test_discuss_keeps_the_grade_when_it_stands_and_needs_a_message():
     assert gen.discuss_grade(_Q4, "a", {}, [], "なぜ？", _LINES, "G")["revised"] is None
     with pytest.raises(ValueError):
         gen.discuss_grade(_Q4, "a", {}, [], "  ", _LINES, "G")
+
+
+# --- N3+ grammar points ------------------------------------------------------
+
+
+def test_grammar_keeps_only_n3_and_above_with_a_pattern_and_quote():
+    keep = sr._grammar_from_dict({"line_id": "l0", "quote": "とは言え", "pattern": "〜とは言え", "jlpt": "n2"})
+    assert keep is not None and keep.jlpt == "N2"
+    assert sr._grammar_from_dict({"quote": "ている", "pattern": "〜ている", "jlpt": "N5"}) is None
+    assert sr._grammar_from_dict({"quote": "とは言え", "pattern": "〜とは言え", "jlpt": ""}) is None
+    assert sr._grammar_from_dict({"quote": "", "pattern": "〜とは言え", "jlpt": "N2"}) is None
+
+
+def test_run_returns_grammar_points_that_quote_real_lines():
+    merged = {
+        "summary_ja": "要約",
+        "grammar": [
+            {"line_id": "l9", "quote": "とは言え", "pattern": "〜とは言え", "jlpt": "N2", "meaning_ja": "けれども"},
+            {"line_id": "l0", "quote": "にもかかわらず", "pattern": "〜にもかかわらず", "jlpt": "N3"},
+            {"line_id": "l1", "quote": "ている", "pattern": "〜ている", "jlpt": "N5"},
+        ],
+    }
+
+    class _AI(_FakeAI):
+        def generate_raw_prompt(self, prompt, request_kind="raw", max_tokens=None):
+            if request_kind == "session_review_merge":
+                self.calls.append((request_kind, prompt, max_tokens))
+                return json.dumps(merged, ensure_ascii=False)
+            return super().generate_raw_prompt(prompt, request_kind, max_tokens)
+
+    ai = _AI()
+    lines = [
+        sr.ReviewLine(id="l0", text="新しい店だ"),
+        sr.ReviewLine(id="l1", text="４月とは言え、少々暑い"),
+    ]
+    result = sr.SessionReviewGenerator(ai, native_language="English").run(lines, "Game", question_count=0)
+
+    # The invented quote and the N5 point are gone; the real one is relinked to its line.
+    assert [(g.pattern, g.line_id, g.jlpt) for g in result.grammar] == [("〜とは言え", "l1", "N2")]
+    assert result.to_dict()["grammar"][0]["meaning_ja"] == "けれども"
+    digest_prompt = next(p for k, p, _ in ai.calls if k == "session_review_digest")
+    assert "N3 or above" in digest_prompt and "とは言え" in digest_prompt

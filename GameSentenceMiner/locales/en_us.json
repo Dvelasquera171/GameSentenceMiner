@@ -820,6 +820,10 @@
             "label": "OpenAI Backup Model:",
             "tooltip": "Optional OpenAI model to retry with when the primary model fails."
           },
+          "study_model": {
+            "label": "Study Model (Ask AI, Session Review):",
+            "tooltip": "Optional model, for example a thinking model, used for Ask AI and session reviews (summary, quiz, grading). Translations keep the model above. Uses the current provider; if it fails, the request is retried with the regular model. Empty uses the regular model."
+          },
           "openai_apikey": {
             "label": "OpenAI API Key:",
             "tooltip": "API key for OpenAI provider."

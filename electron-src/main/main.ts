@@ -158,6 +158,7 @@ import {
     checkAndInstallUV,
     checkAndEnsurePip,
     cleanUvCache,
+    ensureDevBackendIsEditable,
     getBundledBackendSpecifier,
     getBundledBackendVersion,
     getInstalledPackageVersion,
@@ -1393,7 +1394,7 @@ function handleBackendMessage(msg: BackendMessage): void {
     if (msg.function === 'windows_speech_log') {
         safeSendToMainWindow('speech-recognition.log', msg.data ?? {});
     }
-    if (msg.function === 'foreground_window_changed' && msg.data) {
+    if ((msg.function === 'foreground_window_changed' || msg.function === 'emulator_window_changed') && msg.data) {
         const snapshot = msg.data as Partial<ForegroundWindowSnapshot>;
         if (
             typeof snapshot.hwnd === 'string' &&
@@ -1402,7 +1403,12 @@ function handleBackendMessage(msg: BackendMessage): void {
             typeof snapshot.capturedAt === 'number' &&
             typeof snapshot.sequence === 'number'
         ) {
-            handleForegroundWindowSnapshot(snapshot as ForegroundWindowSnapshot);
+            if (msg.function === 'emulator_window_changed') {
+                autoLauncher.handleEmulatorWindowChanged(snapshot as ForegroundWindowSnapshot);
+            } else {
+                handleForegroundWindowSnapshot(snapshot as ForegroundWindowSnapshot);
+                autoLauncher.handleForegroundWindowChanged(snapshot as ForegroundWindowSnapshot);
+            }
         }
     }
     if (msg.function === 'foreground_window_hook_status') {
@@ -1719,6 +1725,7 @@ async function createWindow() {
         restoreForegroundWindow: (hwnd) => {
             sendBackendCommand('restore_foreground_window', { hwnd });
         },
+        onSceneChanged: () => autoLauncher.handleOBSSceneChanged(),
     });
 
     registerMainIPC({
@@ -2509,6 +2516,16 @@ async function ensureAndRunGSM(
             1,
             `${APP_NAME} backend package is already installed.`
         );
+    }
+
+    if (isDev) {
+        try {
+            if (await ensureDevBackendIsEditable(runtimePythonPath)) {
+                console.log('Dev backend now runs this checkout (editable install).');
+            }
+        } catch (error) {
+            console.warn(`Could not point the dev backend at this checkout: ${formatConsoleArg(error)}`);
+        }
     }
 
     console.log('Starting GameSentenceMiner...');

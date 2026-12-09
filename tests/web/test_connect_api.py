@@ -1,9 +1,23 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from flask import Flask
 
+from GameSentenceMiner.util import text_language
 from GameSentenceMiner.web import connect_api
+
+
+def set_target_language(monkeypatch, language):
+    config = SimpleNamespace(general=SimpleNamespace(target_language=language))
+    monkeypatch.setattr(text_language, "get_config", lambda: config)
+
+
+@pytest.fixture(autouse=True)
+def any_language(monkeypatch):
+    # Most tests use short ASCII placeholders; the language filter has its own test.
+    set_target_language(monkeypatch, "en")
 
 
 @pytest.fixture
@@ -96,3 +110,18 @@ def test_a_failing_line_is_reported_for_retry_without_losing_the_batch(monkeypat
     res = app.test_client().post("/api/connect/lines", json={"lines": [{"text": "boom"}, {"text": "ok"}]})
     assert res.json == {"results": ["backpressured", "accepted"]}
     assert calls == ["boom", "ok"]
+
+
+def test_lines_outside_the_target_language_are_rejected(client, ingested, monkeypatch):
+    set_target_language(monkeypatch, "ja")
+    res = client.post(
+        "/api/connect/lines",
+        json={
+            "lines": [
+                {"text": "There's something you guys have been wanting.", "source": "youtube"},
+                {"text": "おにぎり、美味いんだろうなぁ。", "source": "youtube"},
+            ]
+        },
+    )
+    assert res.get_json()["results"] == ["rejected", "accepted"]
+    assert [p["text"] for p in ingested] == ["おにぎり、美味いんだろうなぁ。"]

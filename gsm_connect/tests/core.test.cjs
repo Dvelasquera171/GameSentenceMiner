@@ -171,3 +171,19 @@ test("the offline queue keeps the newest lines and retries what GSM could not ta
   assert.deepEqual(core.linesToRetry(batch, ["accepted", "backpressured", "duplicate"]), [{ text: "2" }]);
   assert.deepEqual(core.linesToRetry(batch, undefined), batch);
 });
+
+test("YouTube hover previews are ignored; only the watched video's captions count", () => {
+  const page = doc(`
+    <ytd-video-preview><div id="inline-preview-player"><div class="ytp-caption-window-container"><span class="ytp-caption-segment">プレビュー</span></div></div></ytd-video-preview>
+    <div id="movie_player"><div class="ytp-caption-window-container"><span class="ytp-caption-segment">本編の字幕</span></div></div>`);
+  assert.equal(core.readYouTube(page), "本編の字幕");
+  const homeOnly = doc(`<ytd-video-preview><div class="ytp-caption-window-container"><span class="ytp-caption-segment">プレビュー</span></div></ytd-video-preview>`);
+  assert.equal(core.readYouTube(homeOnly), "");
+});
+
+test("only lines with kana or kanji are Japanese reading lines", () => {
+  assert.equal(core.isJapaneseLine("おにぎり、美味いんだろうなぁ。"), true);
+  assert.equal(core.isJapaneseLine("ｶﾀｶﾅ"), true);
+  assert.equal(core.isJapaneseLine("There's something that you guys have been wanting."), false);
+  assert.equal(core.isJapaneseLine(""), false);
+});

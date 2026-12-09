@@ -173,6 +173,74 @@ def test_gemini_defaults_and_migrated_models_retry_with_gemma_4(saved):
     assert client.models_seen == ["gemini-3.5-flash-lite", "gemma-4-31b-it"]
 
 
+class _RecordingClient:
+    def __init__(self, failing: set[str] = frozenset()):
+        self.failing = failing
+        self.requests = []
+
+    def generate(self, request):
+        self.requests.append(request)
+        if request.model in self.failing:
+            raise AIError(f"{request.model} failed", transient=True)
+        return AIResponse(request.provider, request.model, "ok", "ok", 1)
+
+
+def _study_service(client, study_model="deepseek/deepseek-v4-pro:thinking"):
+    cfg = _build_ai_config(AI_OPENAI, "deepseek/deepseek-v4-pro", "deepseek/deepseek-v4-flash")
+    cfg.study_model = study_model
+    service = _build_service(cfg, client)
+    service._ensure_connectivity = lambda: True
+    return service
+
+
+def test_study_requests_use_the_study_model_and_translations_do_not():
+    client = _RecordingClient()
+    service = _study_service(client)
+    service.generate_raw_prompt("p", request_kind="session_review_grade", max_tokens=2048)
+    service.generate_raw_prompt("p", request_kind="overlay_translation")
+    line = type("Line", (), {"text": "例", "index": 0, "id": "1", "time": None, "scene": ""})()
+    service.analyze([line], "例", line, "Game", mode="grammar")
+    grade, translation, analysis = client.requests
+    assert grade.model == analysis.model == "deepseek/deepseek-v4-pro:thinking"
+    assert grade.max_tokens >= 16384
+    assert translation.model == "deepseek/deepseek-v4-pro"
+    assert translation.max_tokens == 4096
+
+
+def test_failed_study_model_retries_on_the_regular_model():
+    client = _RecordingClient(failing={"deepseek/deepseek-v4-pro:thinking"})
+    service = _study_service(client)
+    assert service.generate_raw_prompt("p", request_kind="session_review_quiz") == "ok"
+    assert [r.model for r in client.requests] == ["deepseek/deepseek-v4-pro:thinking", "deepseek/deepseek-v4-pro"]
+
+
+def test_empty_study_model_keeps_the_regular_model():
+    client = _RecordingClient()
+    _study_service(client, study_model="").generate_raw_prompt("p", request_kind="session_review_quiz")
+    assert client.requests[0].model == "deepseek/deepseek-v4-pro"
+
+
+def test_openai_client_strips_inline_thinking_and_raises_on_empty_answer():
+    from types import SimpleNamespace
+
+    from GameSentenceMiner.ai.contracts import AIRequest
+    from GameSentenceMiner.ai.providers.openai_client import OpenAIClient
+
+    def reply(content, finish="stop"):
+        choice = SimpleNamespace(message=SimpleNamespace(content=content), finish_reason=finish)
+        return SimpleNamespace(choices=[choice], usage=None)
+
+    client = OpenAIClient("http://localhost:1/v1", "k", logging.getLogger("test"))
+    request = AIRequest(AI_OPENAI, "m", "p", 0.3, 0.9, 100)
+    client.client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **_: reply("<think>hmm</think>\n答え")))
+    )
+    assert client.generate(request).text == "答え"
+    client.client.chat.completions.create = lambda **_: reply(None, "length")
+    with pytest.raises(AIError, match="finish_reason=length"):
+        client.generate(request)
+
+
 def test_failed_fallback_logs_model_names_and_error_with_production_logger():
     primary_model, backup_model = "gemini-3.5-flash-lite", "gemma-4-31b-it"
     service = _build_service(

@@ -4,6 +4,53 @@
   const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 
   const FEEDBACK_PRIORITY = { info: 0, success: 1, warning: 2, error: 3 };
+  // Why a Netflix note has no sentence audio or GIF, by the reason the reader,
+  // the page or the worker reported.
+  const NETFLIX_UNAVAILABLE = {
+    "no-timeline": "Netflix's subtitle timing for this episode was not found. Reload the Netflix page; Netflix may also have changed its data.",
+    image: "this episode's Japanese subtitles are images, which have no timed text.",
+    none: "this episode has no Japanese subtitle track.",
+    failed: "Netflix's subtitle file for this episode could not be read.",
+    "no-match": "the hovered subtitle matched no line in Netflix's subtitle file.",
+    ambiguous: "the hovered subtitle matched more than one line in Netflix's subtitle file.",
+    grant: "Chrome has not let Hachidori record this tab yet. Click Hachidori's toolbar button once on this tab, or add notes with the “Add the current popup entry to Anki” shortcut from chrome://extensions/shortcuts; later notes in this tab will record the line.",
+    silent: "the recording was silent, so no audio was attached. If the video is not muted, Netflix may be blocking capture of protected playback; turning off Chrome's “Use graphics acceleration when available” can help.",
+    "no-gif": "no GIF could be made of the line.",
+    unheard: "the line did not play through, so its audio was not recorded.",
+    player: "Netflix's player controls were not found, so the line could not be replayed.",
+    replay: "Netflix did not finish replaying the line.",
+    linked: "this browser is linked to another Hachidori, so Netflix lines are not recorded.",
+  };
+  const netflixReason = reason => Object.hasOwn(NETFLIX_UNAVAILABLE, reason) ? NETFLIX_UNAVAILABLE[reason] : reason;
+  const heldMedia = media => media && typeof media.filename === "string" && media.filename
+    ? { token: media.token, filename: media.filename } : null;
+  // `wanted` is { audio, gif }, the media the note's fields map; a warning
+  // names those it is about. `outcome` collects the warnings and the
+  // captureUnavailable kinds while a recording is applied.
+  function netflixLabel(wanted) {
+    if (wanted.audio && wanted.gif) return "Sentence audio and GIF";
+    return wanted.audio ? "Sentence audio" : "GIF";
+  }
+  function markUnavailable(outcome, wanted, reason) {
+    outcome.warnings.push(`${netflixLabel(wanted)}: ${netflixReason(reason)}`);
+    if (wanted.audio) outcome.captureUnavailable.push("sentence-audio");
+    if (wanted.gif) outcome.captureUnavailable.push("gif");
+  }
+  function applyRecordedMedia(record, outcome, wanted, recorded) {
+    if (wanted.audio) {
+      const audio = heldMedia(recorded?.audio);
+      if (audio) record.sentenceAudio = audio;
+      else markUnavailable(outcome, { audio: true }, typeof recorded?.audio?.unavailable === "string"
+        ? recorded.audio.unavailable : "no audio was recorded.");
+    }
+    // The GIF is held under its own token, or {gif} falls back to the screenshot.
+    if (wanted.gif) {
+      const gif = heldMedia(recorded?.gif);
+      if (gif) record.gif = gif;
+      else markUnavailable(outcome, { gif: true }, typeof recorded?.gif?.unavailable === "string"
+        ? recorded.gif.unavailable : "no-gif");
+    }
+  }
   function syncFeedbackSurface(feedback) {
     const visible = [...feedback.querySelectorAll(".gsm-hoshidicts-anki-control")]
       .filter(control => !control.hidden);
@@ -19,7 +66,7 @@
   }
   function syncFeedback(record) {
     if (!record.control) return;
-    record.control.hidden = record.hidden || (record.badge.hidden && record.output.textContent === "");
+    record.control.hidden = record.hidden || record.output.textContent === "";
     syncFeedbackSurface(record.feedback);
   }
   function setStatus(record, value, kind = "info") {
@@ -136,7 +183,6 @@
       decision: null,
       viewChecked: false,
       needsCheck: true,
-      captureJobId: null,
     };
   }
   function updateRecord(record, spec) {
@@ -148,19 +194,6 @@
     });
     if (spec.custom) setMiningButtonState(record, record.add.dataset.state || "checking");
   }
-  function captureBadge(record, state = "") {
-    if (!record.badge) return;
-    const capture = record.decision?.capture;
-    record.badge.hidden = !capture;
-    if (!capture) {
-      text(record.badge, "");
-      syncFeedback(record);
-      return;
-    }
-    const labels = [capture.sourceLabel, capture.partial ? "Partial" : "", state].filter(Boolean);
-    text(record.badge, labels.join(" · "));
-    syncFeedback(record);
-  }
   function decision(record, value) {
     record.decision = value;
     if (!record.terminal && !record.busy) {
@@ -168,30 +201,12 @@
       setMiningButtonState(record, state, state === "view-existing" ? "" : value.error || "");
       setStatus(record, value.error || "", value.error ? "error" : "info");
     }
-    captureBadge(record);
     disabled(record);
   }
   function uncertain(record, error) {
     record.terminal = true;
     setMiningButtonState(record, "error", "Check Anki before trying again");
     setStatus(record, error, "error");
-  }
-  function readyCaptureRequest(record, request, requirements, assets) {
-    captureBadge(record);
-    const unavailable = [...(request.captureUnavailable ?? [])];
-    if (requirements.includeAnimation && !assets?.animation) unavailable.push("animation");
-    if (requirements.includeAudio && !assets?.audio) unavailable.push("audio");
-    return { ...request, captureJobId: record.captureJobId, captureUnavailable: unavailable };
-  }
-  function captureProgress(record, status) {
-    if (status.state === "finishing") {
-      captureBadge(record, "Finishing clip");
-      setStatus(record, "Finishing clip…");
-    } else {
-      captureBadge(record);
-      const progress = status.total > 0 ? ` ${status.progress}/${status.total}` : "";
-      setStatus(record, `Encoding captured media${progress}…`);
-    }
   }
   function restartChecks(records) {
     for (const record of records) {
@@ -222,12 +237,15 @@
   }
   function createAnkiController({
     send,
-    capture = send,
     onChange,
     // The page's own overlays are hidden for a viewport screenshot and restored
     // afterwards; without a host to hide, the screenshot is just taken.
     conceal = during => during(),
-    wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)),
+    // Experimental Netflix mining: records a cue's line through the page and
+    // resolves with { audio, gif } for the fields, or with why there is none
+    // (netflix-content.js). Its options { audio, gif } name the media wanted;
+    // `conceal` is passed on for the tab capture a GIF needs.
+    recordNetflixLine = async () => { throw new Error("this page cannot replay Netflix lines."); },
   }) {
     const owners = new Map(), bound = new WeakMap();
     let enabled = false, settingsKey = "", checks = Promise.resolve();
@@ -288,18 +306,22 @@
       }
       return { configKeys, changed: [] };
     }
+    // One request for every record of this Template that still needs its
+    // readiness, so the worker shares one duplicate lookup and one Anki add
+    // check between them. A reply applies only to a record still bound here.
     async function checkRecords(records, owns) {
-      for (const record of records) {
-        if (!owns()) return;
-        if (!needsCheck(record)) continue;
-        record.needsCheck = false;
-        try {
-          const result = await send("hd_anki_preflight", { request: payload(record) });
-          if (owns() && boundHere(record)) decision(record, result);
-        } catch (error) {
-          if (owns() && boundHere(record)) decision(record, { state: "error", canAdd: false, error: error.message });
-        }
+      const pending = records.filter(needsCheck);
+      if (!owns() || !pending.length) return;
+      for (const record of pending) record.needsCheck = false;
+      let replies;
+      try {
+        ({ replies } = await send("hd_anki_preflight_batch", { requests: pending.map(payload) }));
+      } catch (error) {
+        replies = pending.map(() => ({ state: "error", canAdd: false, error: error.message }));
       }
+      pending.forEach((record, index) => {
+        if (owns() && boundHere(record)) decision(record, replies[index]);
+      });
     }
     function recordsByTemplate(records) {
       const byTemplate = new Map();
@@ -385,23 +407,37 @@
       record.screenshot = null;
       try { await send("hd_anki_screenshot_discard", { request: { token } }); } catch { /* A restarted worker holds nothing. */ }
     }
-    async function cancelCapture(record) {
-      if (!record.captureJobId) return;
-      try { await capture("hd_capture_cancel", { jobId: record.captureJobId }); } catch { /* Stop/expiry already cleaned it up. */ }
-      record.captureJobId = null;
+    // The worker holds a recorded line like a picture, and releases it the same way.
+    async function discardSentenceAudio(record) {
+      if (!record.sentenceAudio) return;
+      const { token } = record.sentenceAudio;
+      record.sentenceAudio = null;
+      try { await send("hd_anki_screenshot_discard", { request: { token } }); } catch { /* A restarted worker holds nothing. */ }
+    }
+    // The recorded GIF is held and released exactly like the line's audio.
+    async function discardGif(record) {
+      if (!record.gif) return;
+      const { token } = record.gif;
+      record.gif = null;
+      try { await send("hd_anki_screenshot_discard", { request: { token } }); } catch { /* A restarted worker holds nothing. */ }
+    }
+    // The media this submission captured is nobody's once no note was written.
+    async function discardCaptures(record) {
+      await discardScreenshot(record);
+      await discardSentenceAudio(record);
+      await discardGif(record);
     }
     async function handleSubmissionFailure(record, error, writeSent, owns) {
       if (!writeSent) {
-        // Nothing was sent, so the picture this submission took is nobody's.
-        await discardScreenshot(record);
+        // Nothing was sent, so the media this submission took is nobody's.
+        await discardCaptures(record);
       } else if (!error.responseReceived) {
         uncertain(record, `The write could not be confirmed. Check Anki before trying again. ${error.message}`);
         return;
       } else {
         // A worker reply confirms that no Anki mutation was sent. Release the
         // request-owned export even after its popup owner has retired.
-        await cancelCapture(record);
-        await discardScreenshot(record);
+        await discardCaptures(record);
       }
       if (!owns()) return;
       setMiningButtonState(record, decisionState(record.decision));
@@ -425,6 +461,51 @@
         return { ...request, captureUnavailable: [...(request.captureUnavailable ?? []), "screenshot"] };
       }
     }
+    // Experimental Netflix mining: the hovered subtitle line's audio and, when
+    // a {gif} field needs it, a looping GIF. The page records the line, with
+    // the reader concealed while it captures the tab. Like the screenshot,
+    // media that cannot be recorded is a warning on an otherwise ordinary
+    // note; {gif} falls back to the screenshot the submission already took.
+    //
+    // `wanted` is { audio, gif }; `outcome` collects the warnings and the
+    // captureUnavailable kinds while each recorded item is applied to `record`.
+    async function recordNetflixMedia(record, outcome, wanted, cue) {
+      try {
+        const recorded = await recordNetflixLine(cue, record.templateId, { ...wanted, conceal });
+        if (typeof recorded?.unavailable === "string") markUnavailable(outcome, wanted, recorded.unavailable);
+        else applyRecordedMedia(record, outcome, wanted, recorded);
+      } catch (error) {
+        markUnavailable(outcome, wanted, error.message);
+      }
+    }
+    async function prepareNetflixMedia(record, request, owns) {
+      record.netflixWarning = "";
+      record.sentenceAudio = null;
+      record.gif = null;
+      // A linked browser records nothing. Its host never sees the Netflix cue,
+      // so its preflight cannot say which media the fields map; the reader
+      // warns for any linked Netflix note, and {gif} keeps its screenshot.
+      if (record.decision?.netflixLinked === true) {
+        record.netflixWarning = `Netflix mining: ${NETFLIX_UNAVAILABLE.linked}`;
+        return request;
+      }
+      const wanted = { audio: record.decision?.sentenceAudio === true, gif: record.decision?.gif === true };
+      if (!wanted.audio && !wanted.gif) return request;
+      const outcome = { warnings: [], captureUnavailable: [...(request.captureUnavailable ?? [])] };
+      const cue = request.netflix?.cue;
+      if (!cue) {
+        markUnavailable(outcome, wanted, request.netflix?.unavailable ?? "no-timeline");
+      } else {
+        if (owns()) setStatus(record, "Recording the line…");
+        await recordNetflixMedia(record, outcome, wanted, cue);
+      }
+      record.netflixWarning = outcome.warnings.join(" ");
+      const next = { ...request };
+      if (record.sentenceAudio) next.sentenceAudio = record.sentenceAudio;
+      if (record.gif) next.gif = record.gif;
+      if (outcome.captureUnavailable.length) next.captureUnavailable = outcome.captureUnavailable;
+      return next;
+    }
     function submitted(record, result) {
       if (result.state === "uncertain") { uncertain(record, result.error); return true; }
       if (result.state !== "added" && result.state !== "updated") return false;
@@ -433,37 +514,12 @@
       record.terminal = true;
       record.noteIds = [result.noteId];
       const label = result.state === "added" ? "Added" : "Updated";
-      const warnings = [record.screenshotWarning, ...(result.warnings ?? [])].filter(Boolean);
+      const warnings = [record.screenshotWarning, record.netflixWarning, ...(result.warnings ?? [])].filter(Boolean);
       setMiningButtonState(record, "success", `Find ${label.toLowerCase()} note in Anki`);
       setStatus(record, `${label} note ${result.noteId}. ${warnings.join(" ")}`.trim(),
         warnings.length > 0 ? "warning" : "success");
       refreshAll(); // Best-effort checks cannot turn a confirmed write into a retry.
       return true;
-    }
-    async function prepareCapture(record, request, owns) {
-      const selected = record.decision?.capture;
-      if (!selected) return request;
-      if (!request.capturePin?.token) throw new Error("The capture pin expired. Look up the text again.");
-      if (!record.captureJobId) {
-        const started = await capture("hd_capture_export", {
-          token: request.capturePin.token,
-          requirements: selected.requirements,
-        });
-        record.captureJobId = started.jobId;
-      }
-      for (;;) {
-        const status = await capture("hd_capture_job_status", { jobId: record.captureJobId });
-        if (status.state === "ready") {
-          return readyCaptureRequest(record, request, selected.requirements, status.assets);
-        }
-        if (status.state === "error") {
-          const message = status.error || "Captured media could not be encoded.";
-          await cancelCapture(record);
-          throw new Error(message);
-        }
-        if (owns()) captureProgress(record, status);
-        await wait(100);
-      }
     }
     async function submit(record, fromPointer) {
       if (!current(record) || record.add.disabled || record.busy || record.terminal) return;
@@ -480,13 +536,14 @@
       setStatus(record, "Saving to Anki…");
       let writeSent = false;
       try {
-        const prepared = await prepareCapture(record, await prepareScreenshot(record, request, owns), owns);
+        const screenshotted = await prepareScreenshot(record, request, owns);
+        const prepared = await prepareNetflixMedia(record, screenshotted, owns);
         if (owns()) setStatus(record, "Saving to Anki…");
         writeSent = true;
         const result = await send("hd_anki_submit", { request: prepared });
         // These replies confirm that no note was written. Release the export
         // even if its popup retired while Anki was checking the submission.
-        if (["duplicate", "invalid"].includes(result.state)) await cancelCapture(record);
+        if (["duplicate", "invalid"].includes(result.state)) await discardCaptures(record);
         if (!submitted(record, result) && owns()) { decision(record, { ...result, canAdd: false }); refreshAll(); }
       } catch (error) {
         await handleSubmissionFailure(record, error, writeSent, owns);
@@ -545,13 +602,10 @@
         add.type = "button";
         add.className = "gsm-hoshidicts-mine-button";
       }
-      const badge = document.createElement("span");
-      badge.className = "gsm-hoshidicts-capture-badge";
-      badge.hidden = true;
       const output = document.createElement("output");
       output.className = "gsm-hoshidicts-anki-status";
       output.setAttribute("aria-live", "polite");
-      control.append(badge, output);
+      control.append(output);
       control.hidden = true;
       feedback.append(control);
       if (!record.custom) {
@@ -562,7 +616,7 @@
           record.actions.prepend(add);
         }
       }
-      Object.assign(record, { feedback, control, add, badge, output, hidden: false });
+      Object.assign(record, { feedback, control, add, output, hidden: false });
       setMiningButtonState(record, "checking");
       record.onMouseDown = event => {
         if (event.button === 0 && current(record) && !views(record)) record.pointerRequest = payload(record);
@@ -585,7 +639,10 @@
           templateId: primaryTemplateId,
           label: "Anki",
         });
-        for (const add of item.actions.querySelectorAll(".gsm-hoshidicts-custom-anki-button")) {
+        // A renderer that shows one entry's actions in a shared toolbar names
+        // the entry its custom buttons mine; otherwise they are in its row.
+        const customActions = "customActions" in item ? item.customActions : item.actions;
+        for (const add of customActions?.querySelectorAll(".gsm-hoshidicts-custom-anki-button") ?? []) {
           const descriptor = customButtonTemplates.get(add.dataset.customButtonId);
           if (!descriptor) continue;
           specs.push({
@@ -650,7 +707,7 @@
       update(options, ready = true) {
         const anki = globalThis.HDReaderOptions.normaliseAnki(options.anki);
         const customButtons = globalThis.HDReaderOptions.normaliseCustomButtons(options.customButtons);
-        const key = JSON.stringify([ready, anki, customButtons, options.audioSources, options.mediaCapture]);
+        const key = JSON.stringify([ready, anki, customButtons, options.audioSources]);
         if (key === settingsKey) return;
         settingsKey = key;
         primaryTemplateId = anki.templates[0].id;
@@ -669,7 +726,6 @@
     };
   }
   // Mining screenshots address this exact document before and after capture.
-  // This script is present in every browser; the capture content script is not.
   globalThis.chrome?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
     if (message?.target === "hachidori-anki-content" && message.type === "hd_anki_document") sendResponse({ present: true });
   });

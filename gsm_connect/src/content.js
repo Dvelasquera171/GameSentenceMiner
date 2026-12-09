@@ -8,6 +8,8 @@
   const core = globalThis.GSMConnect;
   const host = location.hostname;
   const isYouTube = /(^|\.)youtube(-nocookie)?\.com$/.test(host);
+  // Only a video's own page; the home page, search and channel pages show autoplaying previews.
+  const isYouTubeVideoPage = () => /^\/(watch|live\/|shorts\/|embed\/)/.test(location.pathname);
   // asbplayer's own player (local video files) draws subtitles without its overlay containers.
   const asbplayerPage = host === "app.asbplayer.dev" || host === "killergerbah.github.io";
   const POLL_MS = 300;
@@ -74,6 +76,7 @@
   function check() {
     const now = Date.now();
     lastCheck = now;
+    if (isYouTube && !isYouTubeVideoPage()) return;
     const current = core.readSubtitle(document, { asbplayerTrack, asbplayerPage });
     // A replaced line belongs to the source that showed it, even if the new text is empty.
     const lines = subtitles.observe(current.text, now);

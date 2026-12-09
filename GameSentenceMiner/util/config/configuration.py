@@ -1411,6 +1411,8 @@ class Ai:
     temperature: float = 0.3
     max_output_tokens: int = 4096
     top_p: float = 0.9
+    # Ask AI and session reviews use this model of the current provider; empty keeps the regular model.
+    study_model: str = ""
 
     def __post_init__(self):
         provider_alias_map = {
@@ -1471,6 +1473,7 @@ class Ai:
         self.ollama_backup_model = str(self.ollama_backup_model or "").strip()
         self.lm_studio_model = str(self.lm_studio_model or "").strip()
         self.lm_studio_backup_model = str(self.lm_studio_backup_model or "").strip()
+        self.study_model = str(self.study_model or "").strip()
         self.gsm_cloud_api_url = str(self.gsm_cloud_api_url or "").strip().rstrip("/")
         self.gsm_cloud_auth_url = str(self.gsm_cloud_auth_url or "").strip().rstrip("/")
         self.gsm_cloud_client_id = str(self.gsm_cloud_client_id or "").strip() or "gsm-desktop"
@@ -1854,6 +1857,7 @@ class StatsConfig:
     tadoku_password: str = ""
     tadoku_session_cookie: str = ""
     tadoku_language_code: str = "jpn"
+    tadoku_title_source: str = "english"
     tadoku_daily_sync_enabled: bool = False
     tadoku_daily_sync_time: str = "00:01"
     tadoku_daily_sync_deduplicate: bool = True
@@ -2414,6 +2418,7 @@ class Config:
             self.sync_shared_field(config.ai, profile.ai, "ollama_model")
             self.sync_shared_field(config.ai, profile.ai, "ollama_backup_model")
             self.sync_shared_field(config.ai, profile.ai, "lm_studio_backup_model")
+            self.sync_shared_field(config.ai, profile.ai, "study_model")
             self.sync_shared_field(config.ai, profile.ai, "gsm_cloud_api_url")
             self.sync_shared_field(config.ai, profile.ai, "gsm_cloud_auth_url")
             self.sync_shared_field(config.ai, profile.ai, "gsm_cloud_client_id")
@@ -2797,6 +2802,8 @@ class GsmAppState:
         self.lines_for_media_creation = None
         self.previous_lines_for_media_creation = None
         self.media_creation_request = {}
+        # Save clip for later: queued lines, one per saved OBS replay.
+        self.pending_clip_saves = []
         self.videos_with_pending_operations = set()  # Track videos that shouldn't be deleted yet
         self.disable_anki_confirmation_session = False
         self.replay_buffer_stopped_timestamp = None

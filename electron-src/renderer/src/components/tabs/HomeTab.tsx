@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invokeIpc } from "../../lib/ipc";
 import { useTranslation } from "../../i18n";
 import { HowGsmWorks } from "../HowGsmWorks";
+import { HotkeysCard } from "../HotkeysCard";
 import { TextCaptureWizard } from "../TextCaptureWizard";
 import type { GsmStatus, ObsCaptureMode, ObsScene, ObsWindow } from "../../types/models";
 
@@ -1533,6 +1534,9 @@ export function HomeTab({ active, onNavigateTab }: HomeTabProps) {
 
           {/* ===== HOW GSM WORKS ===== */}
           <HowGsmWorks />
+
+          {/* ===== HOTKEYS ===== */}
+          <HotkeysCard active={active} onOpenOcrTab={() => onNavigateTab?.("ocr")} />
 
           {/* ===== STATUS ===== */}
           <section className="card home-status-card">

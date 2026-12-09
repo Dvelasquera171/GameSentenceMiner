@@ -144,6 +144,36 @@ export function getConfiguredSinglePort(
     }
 }
 
+/** Read the learning language from the active GSM profile, not the desktop locale. */
+export function getConfiguredTargetLanguage(
+    configPath = path.join(DEFAULT_GSM_BASE_DIR, 'config.json')
+): string {
+    try {
+        const raw = fs.readFileSync(configPath, 'utf8').replace(/^\uFEFF/, '');
+        const config: unknown = JSON.parse(raw);
+        const profile = isJsonObject(config) ? getProfileData(config) : null;
+        const language = profile && isJsonObject(profile.general) ? profile.general.target_language : null;
+        if (typeof language === 'string' && language.trim()) return language.trim().toLowerCase();
+    } catch {
+        // Match GeneralConfig's default for a missing or older configuration.
+    }
+    return 'ja';
+}
+
+/** The active GSM profile's hotkeys (Python config), or null when the config can't be read. */
+export function getConfiguredGsmHotkeys(
+    configPath = path.join(DEFAULT_GSM_BASE_DIR, 'config.json')
+): Record<string, unknown> | null {
+    try {
+        const raw = fs.readFileSync(configPath, 'utf8').replace(/^﻿/, '');
+        const config: unknown = JSON.parse(raw);
+        const profile = isJsonObject(config) ? getProfileData(config) : null;
+        return profile && isJsonObject(profile.hotkeys) ? profile.hotkeys : null;
+    } catch {
+        return null;
+    }
+}
+
 /** Build a URL to the local Python backend (single-port mode). */
 export function gsmBackendUrl(routePath: string): string {
     return `http://localhost:${getConfiguredSinglePort()}${routePath}`;

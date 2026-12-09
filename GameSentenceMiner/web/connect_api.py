@@ -17,6 +17,7 @@ from typing import Callable, Optional
 from flask import jsonify, request
 
 from GameSentenceMiner.util.config.configuration import logger
+from GameSentenceMiner.util.text_language import is_target_language_text
 
 MAX_LINES_PER_REQUEST = 500
 SITE_NAMES = {
@@ -40,7 +41,8 @@ def build_ingest_payload(line) -> Optional[dict]:
     if not isinstance(line, dict):
         return None
     text = str(line.get("text") or "").strip()
-    if not text:
+    # Captions in another language (an English video, a translated track) are not reading lines.
+    if not text or not is_target_language_text(text):
         return None
     site = str(line.get("source") or "").strip().lower()[:40]
     title = str(line.get("title") or "").strip()[:200] or site_label(site)

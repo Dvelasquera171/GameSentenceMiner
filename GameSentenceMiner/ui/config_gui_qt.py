@@ -1117,6 +1117,7 @@ class ConfigWindow(QWidget):
                     temperature=float(self.ai_temperature_edit.text() or 0.0),
                     max_output_tokens=int(self.ai_max_output_tokens_edit.text() or 0),
                     top_p=float(self.ai_top_p_edit.text() or 0.0),
+                    study_model=self.ai_study_model_edit.text(),
                     custom_texthooker_prompt=self.custom_texthooker_prompt_textedit.toPlainText(),
                     custom_full_prompt=self.custom_full_prompt_textedit.toPlainText(),
                 ),
@@ -1750,6 +1751,7 @@ class ConfigWindow(QWidget):
         self.ai_temperature_edit = QLineEdit()
         self.ai_max_output_tokens_edit = QLineEdit()
         self.ai_top_p_edit = QLineEdit()
+        self.ai_study_model_edit = QLineEdit()
         self.use_canned_translation_prompt_check = QCheckBox()
         self.use_canned_context_prompt_check = QCheckBox()
         self.custom_prompt_textedit = QTextEdit()
@@ -3486,6 +3488,7 @@ class ConfigWindow(QWidget):
         self.ai_temperature_edit.setText(str(s.ai.temperature))
         self.ai_max_output_tokens_edit.setText(str(s.ai.max_output_tokens))
         self.ai_top_p_edit.setText(str(s.ai.top_p))
+        self._set_text_value(self.ai_study_model_edit, s.ai.study_model)
         self.use_canned_translation_prompt_check.setChecked(s.ai.use_canned_translation_prompt)
         self.use_canned_context_prompt_check.setChecked(s.ai.use_canned_context_prompt)
         self.custom_prompt_textedit.setPlainText(s.ai.custom_prompt)

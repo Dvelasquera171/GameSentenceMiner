@@ -13,7 +13,7 @@ Drossel integration: **reading counts in Drossel**.
 | Private builds | `npm run release:private`: installer with the fork's backend wheel and `distribution: private`; never takes upstream installers (GitHub) or backends (PyPI). | Built; full build verified (2026.1008.1, 377 MB) |
 | Private updates | The installed app reads `latest.json` in the releases folder (default `OneDrive\GSM releases`), checks the installer's sha512, installs silently and restarts. | Built, tested |
 | More settings sync | Three more opt-in groups in the sync dialog: Hotkeys (GSM, OCR, overlay), Overlay (look, live stats, gamepad, overlay OCR) and Capture (per-game hook/OCR mode, auto-launch, OCR engines). Paths, ports, monitors and API keys stay per PC. | Built, tested; owner ticks the boxes on both PCs |
-| Drossel | Each GSM reading session becomes a Drossel "JP Immersion" session named after the title, published to the Drossel relay as its own device (Settings → Advanced → Drossel…). | Built, tested; owner turns it on |
+| Drossel | Each GSM reading session becomes a Drossel "JP Study" session named after the title, published to the Drossel relay as its own device (Settings → Advanced → Drossel…). A daily heartbeat tells Drossel the bridge is running. | Built, tested; owner turns it on |
 | Laptop setup wizard | GSM → **Set up PC** (opens by itself once on private builds): Anki (winget), AnkiConnect, Lapis + General Mining (read-only check), Firefox (winget) + bundled GSM Connect `.xpi` + Yomitan, the two Yomitan imports, LunaTranslator download + standard config (`GameSentenceMiner/assets/luna_standard_config.json`), device sync, AI key. Every screen shows live rows from `/api/setup-check`. | Built; owner tests |
 
 ## Why these choices
@@ -39,4 +39,4 @@ Drossel integration: **reading counts in Drossel**.
    walks through everything else (relay URL, token and pairing key included) and checks each
    piece. Later releases appear as an update in GSM's settings.
 5. Drossel: GSM → Settings → Advanced → **Drossel…** → tick "Count GSM reading in Drossel",
-   category "JP Immersion", **Save and publish now**. Uses Drossel's own relay settings on that PC.
+   category "JP Study" (the default), **Save and publish now**. Uses Drossel's own relay settings on that PC.

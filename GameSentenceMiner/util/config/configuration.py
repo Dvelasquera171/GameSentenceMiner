@@ -1332,7 +1332,7 @@ class Advanced:
     cloud_sync_timeout_seconds: int = 20
     # Drossel pomodoro: publish GSM reading sessions as Drossel sessions (util/drossel_bridge.py).
     drossel_reading_sync: bool = False
-    drossel_category: str = "JP Immersion"
+    drossel_category: str = "JP Study"
 
     def __post_init__(self):
         # Preserve old behavior for configs that explicitly used -1 as

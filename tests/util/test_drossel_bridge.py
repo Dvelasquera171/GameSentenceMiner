@@ -150,6 +150,23 @@ def test_sync_reports_a_missing_category():
     assert result["status"] == "error" and "JP Immersion" in result["error"]
 
 
+def test_the_old_default_category_falls_back_to_the_plans():
+    relay = FakeRelay([{"device": "phone", "records": [{"id": JP, "name": "JP Study"}]}], [])
+    result = db.sync_once(relay, "JP Immersion", "gsm-desk", lambda now: [session(NOW - 3600)], now=NOW)
+    assert result["status"] == "success" and relay.published[0][2][0]["categoryId"] == JP
+    # Only the old default falls back; any other missing name is still an error.
+    assert db.sync_once(relay, "Reading", "gsm-desk", lambda now: [], now=NOW)["status"] == "error"
+
+    # A real "JP Immersion" category still wins over the fallback.
+    own = "11111111-2222-4333-8444-555555555555"
+    both = FakeRelay(
+        [{"device": "phone", "records": [{"id": JP, "name": "JP Study"}, {"id": own, "name": "JP Immersion"}]}], []
+    )
+    db.sync_once(both, "JP Immersion", "gsm-desk", lambda now: [session(NOW - 3600)], now=NOW)
+    assert both.published[0][2][0]["categoryId"] == own
+    assert db.DEFAULT_CATEGORY == "JP Study"
+
+
 def test_run_now_is_off_until_enabled(monkeypatch):
     monkeypatch.setattr(db, "get_config", lambda: SimpleNamespace(advanced=SimpleNamespace(drossel_reading_sync=False)))
     assert db.run_now()["status"] == "disabled"
@@ -196,6 +213,7 @@ def test_gsm_sessions_use_gsms_reading_time_and_skip_old_ones(monkeypatch):
 # --- Daily facts (cards mined per day) ---
 
 DAY = db.local_day(NOW)
+NOON = db.local_midnight(NOW) + 12 * 3600  # the heartbeat changes at local midnight; stay clear of it
 
 
 def day_facts(cards=4, chars=9800, seconds=3600.4):
@@ -280,21 +298,22 @@ def test_facts_sync_publishes_only_on_change_and_never_touches_other_records():
     counts = {DAY: day_facts()}
     provider = lambda since: dict(counts)
 
-    first = db.sync_facts_once(relay, "gsm-desk", provider, now=NOW)
+    first = db.sync_facts_once(relay, "gsm-desk", provider, now=NOON)
     assert first == {"status": "success", "published": True, "days": 1}
     [(collection, device, records)] = relay.published
     assert collection == "facts" and device == "gsm-desk"
     # The foreign record in our envelope is carried over untouched; the other PC's is not ours.
     assert foreign in records
     assert [r["id"] for r in records if r.get("kind") == "gsm.day"] == [f"gsm.day:{DAY}:gsm-desk"]
+    assert [r["id"] for r in records if r.get("kind") == "gsm.alive"] == ["gsm.alive:gsm-desk"]
 
-    assert db.sync_facts_once(relay, "gsm-desk", provider, now=NOW + 600)["published"] is False
+    assert db.sync_facts_once(relay, "gsm-desk", provider, now=NOON + 600)["published"] is False
     assert len(relay.published) == 1
 
     counts[DAY] = day_facts(cards=5)
-    assert db.sync_facts_once(relay, "gsm-desk", provider, now=NOW + 1200)["published"] is True
+    assert db.sync_facts_once(relay, "gsm-desk", provider, now=NOON + 1200)["published"] is True
     [mine] = [r for r in relay.published[-1][2] if r.get("kind") == "gsm.day"]
-    assert mine["cardsMined"] == 5 and mine["updatedAt"] == db.iso(NOW + 1200)
+    assert mine["cardsMined"] == 5 and mine["updatedAt"] == db.iso(NOON + 1200)
 
 
 def test_facts_provider_gets_the_start_of_the_lookback_day():
@@ -302,7 +321,49 @@ def test_facts_provider_gets_the_start_of_the_lookback_day():
     relay = FakeFactsRelay([])
     db.sync_facts_once(relay, "gsm-desk", lambda since: seen.append(since) or {}, now=NOW)
     assert seen == [db.local_midnight(NOW - db.LOOKBACK_SECONDS)]
-    assert relay.published == []
+    # Nothing to report: only the heartbeat goes out.
+    assert [[r["kind"] for r in records] for _c, _d, records in relay.published] == [["gsm.alive"]]
+
+
+def test_heartbeat_is_one_record_rewritten_once_per_local_day():
+    relay = FakeFactsRelay([{"device": "gsm-other", "records": [{"id": "gsm.alive:gsm-other", "kind": "gsm.alive"}]}])
+    quiet = lambda since: {}
+    noon = NOON
+
+    assert db.sync_facts_once(relay, "gsm-desk", quiet, now=noon)["published"] is True
+    [beat] = relay.published[-1][2]
+    assert beat == {
+        "id": "gsm.alive:gsm-desk",
+        "kind": "gsm.alive",
+        "day": db.local_day(noon),
+        "at": db.iso(noon),
+        "device": "gsm-desk",
+        "updatedAt": db.iso(noon),
+        "deletedAt": None,
+    }
+
+    # Later the same day: no relay write at all.
+    assert db.sync_facts_once(relay, "gsm-desk", quiet, now=noon + 3 * 3600)["published"] is False
+    assert len(relay.published) == 1
+
+    # The next day the same record is rewritten, never a second one.
+    tomorrow = noon + 86400
+    assert db.sync_facts_once(relay, "gsm-desk", quiet, now=tomorrow)["published"] is True
+    [again] = relay.published[-1][2]
+    assert again["id"] == beat["id"] and again["day"] == db.local_day(tomorrow) and again["at"] == db.iso(tomorrow)
+
+
+def test_heartbeat_alone_leaves_the_day_counts_as_they_are():
+    relay = FakeFactsRelay([])
+    db.sync_facts_once(relay, "gsm-desk", lambda since: {DAY: day_facts()}, now=NOW)
+    [day_record] = [r for r in relay.published[-1][2] if r["kind"] == "gsm.day"]
+
+    # No provider (stats off): the count is neither refreshed nor tombstoned.
+    tomorrow = NOW + 86400
+    result = db.sync_facts_once(relay, "gsm-desk", None, now=tomorrow)
+    assert result == {"status": "success", "published": True, "days": 1}
+    kinds = {r["kind"]: r for r in relay.published[-1][2]}
+    assert kinds["gsm.day"] == day_record and kinds["gsm.alive"]["day"] == db.local_day(tomorrow)
 
 
 def config(sync=True, no_stats=False):
@@ -324,17 +385,20 @@ def test_run_now_publishes_facts_even_without_a_category(monkeypatch):
     assert [c for c, _d, _r in relay.published] == ["facts"]
 
 
-def test_run_now_skips_facts_when_stats_are_off_or_sync_is_off(monkeypatch):
+def test_run_now_sends_only_the_heartbeat_when_stats_are_off_and_nothing_when_sync_is_off(monkeypatch):
     relay = FakeFactsRelay([])
     monkeypatch.setattr(db, "load_drossel_relay", lambda: ("https://relay", "s"))
     monkeypatch.setattr(db, "DrosselRelay", lambda url, secret: relay)
     monkeypatch.setattr(db, "gsm_daily_facts", lambda since: {DAY: day_facts()})
 
+    # Stats off: no day counts, only the heartbeat.
     monkeypatch.setattr(db, "get_config", config(no_stats=True))
     assert "days" not in db.run_now()
+    assert [[r["kind"] for r in records] for _c, _d, records in relay.published] == [["gsm.alive"]]
+    # Sync off: nothing at all, not even the heartbeat.
     monkeypatch.setattr(db, "get_config", config(sync=False))
     assert db.run_now()["status"] == "disabled"
-    assert relay.published == []
+    assert len(relay.published) == 1
 
 
 def test_run_now_is_silent_when_the_relay_is_down(monkeypatch):

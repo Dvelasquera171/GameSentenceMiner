@@ -3,7 +3,7 @@
 Drossel (the owner's pomodoro app) syncs through a relay that keeps one envelope of records per
 device and merges them (union, last-write-wins per id, deletions as tombstones). GSM publishes
 its own envelope to the ``sessions`` collection, so every Drossel device sees each reading
-session as a completed work session in the chosen category (default "JP Immersion"), named after
+session as a completed work session in the chosen category (default "JP Study"), named after
 the game/anime/manga: EXP, streaks and dailies count reading without starting a timer.
 
 * Ids are derived from the GSM session, so two PCs with the same synced history publish the same
@@ -17,6 +17,10 @@ the game/anime/manga: EXP, streaks and dailies count reading without starting a 
 GSM also publishes one record per local calendar day to the ``facts`` collection (cards mined,
 chars, reading time) so Drossel's plan can check its sentence-mining rule. A card counts on the
 day of the line it was mined from, as in GSM's own stats.
+
+The same envelope carries one heartbeat record (``gsm.alive``): the last local day GSM ran with
+the bridge on. It is rewritten once per day, so Drossel can tell a stopped bridge from a day
+with nothing to report.
 
 The relay URL and secret are read from Drossel's settings on this PC; nothing secret is stored
 in GSM's config.
@@ -40,13 +44,15 @@ import requests
 from GameSentenceMiner.util.config.configuration import get_config, logger
 
 DROSSEL_SETTINGS = Path(os.environ.get("APPDATA", "")) / "Tomatenuhr von Flügel" / "data" / "settings.json"
-DEFAULT_CATEGORY = "JP Immersion"
+DEFAULT_CATEGORY = "JP Study"
+LEGACY_DEFAULT_CATEGORY = "JP Immersion"  # the default before the year plan's categories existed
 LOOKBACK_SECONDS = 60 * 24 * 3600
 MIN_SESSION_SECONDS = 120
 OVERLAP_SHARE = 0.5
 INTERVAL_SECONDS = 600
 ID_PREFIX = "gsm-"
 FACT_KIND = "gsm.day"
+ALIVE_KIND = "gsm.alive"
 
 
 def load_drossel_relay(path: Path = DROSSEL_SETTINGS) -> Optional[tuple[str, str]]:
@@ -80,6 +86,27 @@ def local_midnight(ts: float) -> float:
 
 def fact_record_id(day: str, device: str) -> str:
     return f"{FACT_KIND}:{day}:{device}"
+
+
+def alive_record_id(device: str) -> str:
+    return f"{ALIVE_KIND}:{device}"
+
+
+def build_alive_record(device: str, previous: Optional[dict], now: float) -> dict:
+    """The heartbeat: one record per device, rewritten only when the local day changes."""
+    day = local_day(now)
+    if previous and previous.get("day") == day and not previous.get("deletedAt"):
+        return previous
+    stamp = iso(now)
+    return {
+        "id": alive_record_id(device),
+        "kind": ALIVE_KIND,
+        "day": day,
+        "at": stamp,
+        "device": device,
+        "updatedAt": stamp,
+        "deletedAt": None,
+    }
 
 
 def session_record_id(game_key: str, start_ts: float) -> str:
@@ -309,7 +336,11 @@ def sync_once(
     now: Optional[float] = None,
 ) -> dict:
     now = time.time() if now is None else now
-    category = category_id(relay.envelopes("categories"), category_name)
+    categories = relay.envelopes("categories")
+    category = category_id(categories, category_name)
+    if category is None and category_name.strip().casefold() == LEGACY_DEFAULT_CATEGORY.casefold():
+        # A config still holding the old default, and no such category: use the plan's.
+        category = category_id(categories, DEFAULT_CATEGORY)
     if category is None:
         return {"status": "error", "error": f'No Drossel category named "{category_name}".'}
     envelopes = relay.envelopes("sessions")
@@ -338,22 +369,31 @@ def sync_once(
 def sync_facts_once(
     relay: DrosselRelay,
     device: str,
-    facts_provider: Callable[[float], dict[str, dict]] = gsm_daily_facts,
+    facts_provider: Optional[Callable[[float], dict[str, dict]]] = gsm_daily_facts,
     now: Optional[float] = None,
 ) -> dict:
+    """Publish the day counts and the heartbeat. No provider: the day counts stay as they are."""
     now = time.time() if now is None else now
     since = local_midnight(now - LOOKBACK_SECONDS)
     mine = next((e for e in relay.envelopes("facts") if e.get("device") == device), {})
-    ours, foreign = {}, []
+    ours, alive, foreign = {}, None, []
     for record in mine.get("records") or []:
         if isinstance(record, dict) and record.get("kind") == FACT_KIND and record.get("device") == device:
             ours[record["id"]] = record
+        elif isinstance(record, dict) and record.get("id") == alive_record_id(device):
+            alive = record
         else:
             foreign.append(record)
-    records = build_fact_records(facts_provider(since), device, ours, local_day(since), iso(now))
-    changed = records != sorted(ours.values(), key=lambda r: r["id"])
+    before = sorted(ours.values(), key=lambda r: r["id"])
+    records = (
+        before
+        if facts_provider is None
+        else build_fact_records(facts_provider(since), device, ours, local_day(since), iso(now))
+    )
+    beat = build_alive_record(device, alive, now)
+    changed = records != before or beat != alive
     if changed:
-        relay.publish("facts", device, foreign + records)
+        relay.publish("facts", device, foreign + records + [beat])
     live = sum(1 for r in records if not r.get("deletedAt"))
     return {"status": "success", "published": changed, "days": live}
 
@@ -390,12 +430,14 @@ def run_now() -> dict:
     _last_result = _guarded(
         lambda: sync_once(client, str(getattr(advanced, "drossel_category", "") or DEFAULT_CATEGORY), device)
     )
-    if not getattr(advanced, "dont_collect_stats", False):
-        facts = _guarded(lambda: sync_facts_once(client, device, gsm_daily_facts))
-        if facts["status"] == "success":
+    # With stats off no day counts go out, only the heartbeat.
+    with_days = not getattr(advanced, "dont_collect_stats", False)
+    facts = _guarded(lambda: sync_facts_once(client, device, gsm_daily_facts if with_days else None))
+    if facts["status"] == "success":
+        if with_days:
             _last_result["days"] = facts["days"]
-        elif _last_result["status"] != "error":
-            _last_result = {**facts, "sessions": _last_result.get("sessions", 0)}
+    elif _last_result["status"] != "error":
+        _last_result = {**facts, "sessions": _last_result.get("sessions", 0)}
     _last_result["at"] = time.time()
     if _last_result["status"] == "error":
         logger.warning(f"Drossel: {_last_result['error']}")

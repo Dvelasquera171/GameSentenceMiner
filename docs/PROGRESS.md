@@ -392,6 +392,12 @@ Plan, decisions and owner steps: [LAPTOP_SYNC.md](LAPTOP_SYNC.md).
 | Private builds: `npm run release:private`, bundled fork wheel, updates only from the releases folder (no GitHub/PyPI) | `360a4d4f` |
 | Drossel bridge: reading sessions → Drossel "JP Immersion" sessions | `007fa09d` |
 
+2026-12-11, Drossel bridge: the default category is now "JP Study" (the year plan's category; a
+config that still says "JP Immersion" uses "JP Study" when no "JP Immersion" category exists), and
+the bridge sends a heartbeat (`gsm.alive`: one record per PC, rewritten once per day GSM runs with
+the bridge on, even with stats off) so Drossel can tell a stopped bridge from a day with no
+reading. The 10-minute interval is unchanged. Not yet seen against the real relay.
+
 Not done yet: wider settings sync (hotkeys, overlay, wizard choices), laptop checklist.
 
 ### Still open (next)

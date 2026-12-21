@@ -1,12 +1,13 @@
-// Build a private GSM installer from this checkout and drop it in the releases folder that the
-// other PCs watch (OneDrive\GSM releases by default). Mirrors the CI prerelease steps:
+// Build a private GSM installer from this checkout and publish it where the other PCs look for
+// updates: this fork's `private-latest` GitHub release by default (needs the gh CLI, signed in),
+// or a folder. Mirrors the CI prerelease steps:
 //   version stamp → backend wheel (Rust ext, abi3) → prerelease.json (distribution: private)
-//   → overlay package → app build → installer + latest.json in the releases folder.
+//   → overlay package → app build → installer + latest.json on the release (or in the folder).
 // The version is YEAR.MMDD.N. package.json / pyproject.toml and the build inputs are restored
 // afterwards, so the working tree is left as it was.
 //
-//   npm run release:private                      # OneDrive\GSM releases
-//   npm run release:private -- --to "D:\Some folder"
+//   npm run release:private                      # the fork's private-latest GitHub release
+//   npm run release:private -- --to "D:\Some folder"   # a folder instead (or GSM_RELEASES_DIR)
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,6 +17,10 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const KEEP_INSTALLERS = 3;
+// Same as electron-src/main/distribution.ts PRIVATE_RELEASE_REPO / PRIVATE_RELEASE_TAG.
+const RELEASE_REPO = 'Dvelasquera171/GameSentenceMiner';
+const RELEASE_TAG = 'private-latest';
+const INSTALLER_NAME = /^GameSentenceMiner-Setup-(\d+)\.(\d+)\.(\d+)\.exe$/;
 
 function arg(name) {
   const index = process.argv.indexOf(`--${name}`);
@@ -42,12 +47,69 @@ function nextVersion(now, previous) {
 }
 
 function releasesFolder() {
-  const folder = arg('to') || process.env.GSM_RELEASES_DIR || (process.env.OneDrive && path.join(process.env.OneDrive, 'GSM releases'));
-  if (!folder) throw new Error('No releases folder: pass --to <folder> or set up OneDrive.');
+  const folder = arg('to') || process.env.GSM_RELEASES_DIR;
+  if (!folder) return null;
   const resolved = path.resolve(folder);
   if (resolved.toLowerCase().startsWith(root.toLowerCase())) throw new Error('The releases folder must be outside the repository.');
   fs.mkdirSync(resolved, { recursive: true });
   return resolved;
+}
+
+// gh without a shell, so titles and paths need no quoting.
+function gh(args, { quiet = false } = {}) {
+  const result = spawnSync('gh', args, { cwd: root, encoding: 'utf8', stdio: quiet ? 'pipe' : ['ignore', 'pipe', 'inherit'] });
+  return { ok: result.status === 0, stdout: (result.stdout || '').trim() };
+}
+
+function ensureGh() {
+  if (!gh(['auth', 'status'], { quiet: true }).ok) {
+    throw new Error('The gh CLI is missing or not signed in: install it and run "gh auth login", or pass --to <folder>.');
+  }
+}
+
+function installerOrder(name) {
+  const m = INSTALLER_NAME.exec(name);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+/** Newest first; only GameSentenceMiner-Setup-X.Y.Z.exe names. */
+function sortInstallers(names) {
+  return names
+    .filter((name) => installerOrder(name))
+    .sort((a, b) => {
+      const x = installerOrder(a);
+      const y = installerOrder(b);
+      return y[0] - x[0] || y[1] - x[1] || y[2] - x[2];
+    });
+}
+
+/** The version on the release now, or null when there is no release yet. */
+function previousGithubVersion(staging) {
+  const got = gh(['release', 'download', RELEASE_TAG, '--repo', RELEASE_REPO, '--pattern', 'latest.json', '--dir', staging, '--clobber'], { quiet: true });
+  const manifest = path.join(staging, 'latest.json');
+  return got.ok && fs.existsSync(manifest) ? JSON.parse(fs.readFileSync(manifest, 'utf8')).version : null;
+}
+
+function publishToGithub(staging, installer, manifest) {
+  const notes = `Private build ${manifest.version} of this fork from ${manifest.branch}@${manifest.commit.slice(0, 8)}, made with npm run release:private. Download the Setup .exe and run it; installed private builds read latest.json to offer the next update.`;
+  if (!gh(['release', 'view', RELEASE_TAG, '--repo', RELEASE_REPO], { quiet: true }).ok) {
+    if (!gh(['release', 'create', RELEASE_TAG, '--repo', RELEASE_REPO, '--prerelease', '--title', 'GSM private build (latest)', '--notes', notes]).ok) {
+      throw new Error(`Could not create the ${RELEASE_TAG} release on ${RELEASE_REPO}.`);
+    }
+  }
+  // Installer first, manifest last: a PC never sees a manifest for a file that is not there yet.
+  for (const file of [installer, 'latest.json']) {
+    console.log(`\n> gh release upload ${RELEASE_TAG} ${file}`);
+    if (!gh(['release', 'upload', RELEASE_TAG, path.join(staging, file), '--repo', RELEASE_REPO, '--clobber']).ok) {
+      throw new Error(`Could not upload ${file} to the ${RELEASE_TAG} release.`);
+    }
+  }
+  gh(['release', 'edit', RELEASE_TAG, '--repo', RELEASE_REPO, '--notes', notes]);
+  const assets = gh(['release', 'view', RELEASE_TAG, '--repo', RELEASE_REPO, '--json', 'assets', '--jq', '.assets[].name'], { quiet: true });
+  for (const old of sortInstallers(assets.stdout.split(/\r?\n/)).filter((name) => name !== installer).slice(KEEP_INSTALLERS - 1)) {
+    gh(['release', 'delete-asset', RELEASE_TAG, old, '--repo', RELEASE_REPO, '--yes'], { quiet: true });
+  }
+  return `https://github.com/${RELEASE_REPO}/releases/tag/${RELEASE_TAG}`;
 }
 
 // The Windows speech helper needs CMake; Visual Studio Build Tools ship one even when none is on PATH.
@@ -74,13 +136,18 @@ function ensureCmake() {
 function main() {
   ensureCmake();
   const folder = releasesFolder();
-  const manifestPath = path.join(folder, 'latest.json');
-  const previous = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')).version : null;
+  if (!folder) ensureGh();
+  // GitHub: the files are put together outside the repository, then uploaded.
+  const staging = folder || fs.mkdtempSync(path.join(os.tmpdir(), 'gsm-private-release-'));
+  const manifestPath = path.join(staging, 'latest.json');
+  const previous = folder
+    ? fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')).version : null
+    : previousGithubVersion(staging);
   const version = nextVersion(new Date(), previous);
   const branch = output('git', ['rev-parse', '--abbrev-ref', 'HEAD']);
   const commit = output('git', ['rev-parse', 'HEAD']);
   const dirty = output('git', ['status', '--porcelain']) !== '';
-  console.log(`Private release ${version} from ${branch}@${commit.slice(0, 8)}${dirty ? ' (uncommitted changes included)' : ''} -> ${folder}`);
+  console.log(`Private release ${version} from ${branch}@${commit.slice(0, 8)}${dirty ? ' (uncommitted changes included)' : ''} -> ${folder || `${RELEASE_REPO} release ${RELEASE_TAG}`}`);
 
   const restore = ['package.json', 'package-lock.json', 'pyproject.toml', 'uv.lock'].map((file) => [file, fs.readFileSync(path.join(root, file))]);
   const wheelDir = path.join(root, 'electron-src', 'assets', 'python');
@@ -116,7 +183,7 @@ function main() {
     const installer = fs.readdirSync(path.join(root, 'dist')).find((name) => name.endsWith(`-Setup-${version}.exe`));
     if (!installer) throw new Error(`No installer for ${version} in dist/`);
     const source = path.join(root, 'dist', installer);
-    fs.copyFileSync(source, path.join(folder, installer));
+    fs.copyFileSync(source, path.join(staging, installer));
     const bytes = fs.readFileSync(source);
     const manifest = {
       version,
@@ -129,15 +196,18 @@ function main() {
     };
     // Installer first, manifest last: a PC never sees a manifest for a file that is not there yet.
     fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    const size = `${(bytes.length / 1048576).toFixed(0)} MB`;
 
-    const installers = fs
-      .readdirSync(folder)
-      .filter((name) => /^GameSentenceMiner-Setup-\d+\.\d+\.\d+\.exe$/.test(name) && name !== installer)
-      .map((name) => ({ name, time: fs.statSync(path.join(folder, name)).mtimeMs }))
-      .sort((a, b) => b.time - a.time);
-    for (const old of installers.slice(KEEP_INSTALLERS - 1)) fs.rmSync(path.join(folder, old.name));
+    if (!folder) {
+      const page = publishToGithub(staging, installer, manifest);
+      fs.rmSync(staging, { recursive: true, force: true });
+      console.log(`\nReleased ${version} (${size}): ${page}`);
+      return;
+    }
+    const installers = sortInstallers(fs.readdirSync(folder)).filter((name) => name !== installer);
+    for (const old of installers.slice(KEEP_INSTALLERS - 1)) fs.rmSync(path.join(folder, old));
 
-    console.log(`\nReleased ${version}: ${path.join(folder, installer)} (${(bytes.length / 1048576).toFixed(0)} MB)`);
+    console.log(`\nReleased ${version}: ${path.join(folder, installer)} (${size})`);
   } finally {
     for (const [file, contents] of restore) fs.writeFileSync(path.join(root, file), contents);
     fs.rmSync(metadataPath, { force: true });

@@ -5,13 +5,15 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
-    defaultReleasesFolder,
+    fetchPrivateRelease,
     isNewerVersion,
     nextPrivateVersion,
     parsePrivateRelease,
+    privateReleaseBaseUrl,
     readPrivateRelease,
-    resolveReleasesFolder,
+    resolveReleaseSource,
     stageInstaller,
+    type FetchLike,
 } from './distribution';
 
 const sha512 = (data: string) => crypto.createHash('sha512').update(data).digest('hex');
@@ -35,11 +37,12 @@ describe('private distribution', () => {
         return manifest;
     }
 
-    it('uses the OneDrive folder unless one is configured', () => {
-        expect(defaultReleasesFolder({ OneDrive: 'C:\\Users\\me\\OneDrive' })).toBe(path.join('C:\\Users\\me\\OneDrive', 'GSM releases'));
-        expect(defaultReleasesFolder({})).toBeNull();
-        expect(resolveReleasesFolder('  D:\\Releases ', { OneDrive: 'X' })).toBe('D:\\Releases');
-        expect(resolveReleasesFolder('', {})).toBeNull();
+    it("uses the fork's GitHub release unless a folder is configured", () => {
+        const github = { kind: 'github', baseUrl: 'https://github.com/Dvelasquera171/GameSentenceMiner/releases/download/private-latest' };
+        expect(privateReleaseBaseUrl()).toBe(github.baseUrl);
+        expect(resolveReleaseSource('')).toEqual(github);
+        expect(resolveReleaseSource(null)).toEqual(github);
+        expect(resolveReleaseSource('  D:\\Releases ')).toEqual({ kind: 'folder', folder: 'D:\\Releases' });
     });
 
     it('reads latest.json and compares versions', () => {
@@ -61,18 +64,59 @@ describe('private distribution', () => {
         expect(parsePrivateRelease(good).installer).toBe('a.exe');
     });
 
-    it('stages the installer only when it matches latest.json', () => {
+    it('stages the installer only when it matches latest.json', async () => {
         const manifest = publish('2026.1008.1');
+        const source = { kind: 'folder', folder } as const;
         const target = path.join(folder, 'staged');
-        const staged = stageInstaller(folder, parsePrivateRelease(manifest), target);
+        const staged = await stageInstaller(source, parsePrivateRelease(manifest), target);
         expect(fs.readFileSync(staged, 'utf8')).toBe('installer bytes');
 
         fs.writeFileSync(path.join(folder, manifest.installer), 'half-synced');
-        expect(() => stageInstaller(folder, parsePrivateRelease(manifest), target)).toThrow(/does not match/);
+        await expect(stageInstaller(source, parsePrivateRelease(manifest), target)).rejects.toThrow(/does not match/);
         expect(fs.existsSync(path.join(target, manifest.installer))).toBe(false);
 
         fs.rmSync(path.join(folder, manifest.installer));
-        expect(() => stageInstaller(folder, parsePrivateRelease(manifest), target)).toThrow(/not in the releases folder/);
+        await expect(stageInstaller(source, parsePrivateRelease(manifest), target)).rejects.toThrow(/not in the releases folder/);
+    });
+
+    describe('from the GitHub release', () => {
+        const source = { kind: 'github', baseUrl: 'https://example.test/download/private-latest' } as const;
+
+        function server(files: Record<string, string>): { fetch: FetchLike; asked: string[] } {
+            const asked: string[] = [];
+            const fetchImpl: FetchLike = async (url) => {
+                asked.push(url);
+                const name = decodeURIComponent(url.slice(source.baseUrl.length + 1));
+                return name in files ? new Response(files[name]) : new Response('Not Found', { status: 404 });
+            };
+            return { fetch: fetchImpl, asked };
+        }
+
+        it('reads latest.json, and no release yet is no update', async () => {
+            const contents = 'installer bytes';
+            const manifest = { version: '2026.1221.1', installer: 'GameSentenceMiner-Setup-2026.1221.1.exe', sha512: sha512(contents), size: contents.length };
+            const github = server({ 'latest.json': JSON.stringify(manifest) });
+            expect((await fetchPrivateRelease(source, github.fetch))?.version).toBe('2026.1221.1');
+            expect(github.asked).toEqual([`${source.baseUrl}/latest.json`]);
+            expect(await fetchPrivateRelease(source, server({}).fetch)).toBeNull();
+        });
+
+        it('refuses an unreadable release instead of reporting no update', async () => {
+            const down: FetchLike = async () => new Response('busy', { status: 503 });
+            await expect(fetchPrivateRelease(source, down)).rejects.toThrow(/HTTP 503/);
+        });
+
+        it('downloads the installer and keeps it only when it matches latest.json', async () => {
+            const contents = 'installer bytes';
+            const release = parsePrivateRelease({ version: '2026.1221.1', installer: 'GameSentenceMiner-Setup-2026.1221.1.exe', sha512: sha512(contents), size: contents.length });
+            const target = path.join(folder, 'staged');
+            const staged = await stageInstaller(source, release, target, server({ [release.installer]: contents }).fetch);
+            expect(fs.readFileSync(staged, 'utf8')).toBe(contents);
+
+            await expect(stageInstaller(source, release, target, server({ [release.installer]: 'installer by' }).fetch)).rejects.toThrow(/does not match/);
+            expect(fs.existsSync(path.join(target, release.installer))).toBe(false);
+            await expect(stageInstaller(source, release, target, server({}).fetch)).rejects.toThrow(/HTTP 404/);
+        });
     });
 
     it('numbers private builds by date, counting up within a day', () => {

@@ -1,14 +1,17 @@
 // Private distribution: builds of this fork made with `npm run release:private`. They must never
 // take upstream's installers (GitHub) or backends (PyPI), which would replace this fork's code.
-// New versions arrive as an installer plus latest.json in a releases folder the user syncs
-// between PCs (OneDrive by default).
+// New versions arrive as an installer plus latest.json on this fork's `private-latest` GitHub
+// release, or in a folder when one is set in the store (privateUpdatesFolder).
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import semver from 'semver';
 
 export const RELEASES_MANIFEST = 'latest.json';
-export const DEFAULT_RELEASES_FOLDER_NAME = 'GSM releases';
+export const PRIVATE_RELEASE_REPO = 'Dvelasquera171/GameSentenceMiner';
+export const PRIVATE_RELEASE_TAG = 'private-latest';
 
 export interface PrivateRelease {
     version: string;
@@ -19,15 +22,22 @@ export interface PrivateRelease {
     commit?: string;
 }
 
-/** OneDrive folder on Windows; null when OneDrive is not set up. */
-export function defaultReleasesFolder(env: NodeJS.ProcessEnv = process.env): string | null {
-    const oneDrive = env.OneDrive || env.OneDriveConsumer || env.OneDriveCommercial;
-    return oneDrive ? path.join(oneDrive, DEFAULT_RELEASES_FOLDER_NAME) : null;
+/** Where private releases come from: a folder (when configured) or the fork's GitHub release. */
+export type ReleaseSource = { kind: 'folder'; folder: string } | { kind: 'github'; baseUrl: string };
+
+export type FetchLike = (url: string, init?: { signal?: AbortSignal }) => Promise<Response>;
+
+export function privateReleaseBaseUrl(repo: string = PRIVATE_RELEASE_REPO, tag: string = PRIVATE_RELEASE_TAG): string {
+    return `https://github.com/${repo}/releases/download/${tag}`;
 }
 
-export function resolveReleasesFolder(configured: string | null | undefined, env: NodeJS.ProcessEnv = process.env): string | null {
-    const value = String(configured ?? '').trim();
-    return value || defaultReleasesFolder(env);
+export function resolveReleaseSource(configuredFolder: string | null | undefined): ReleaseSource {
+    const folder = String(configuredFolder ?? '').trim();
+    return folder ? { kind: 'folder', folder } : { kind: 'github', baseUrl: privateReleaseBaseUrl() };
+}
+
+export function describeReleaseSource(source: ReleaseSource): string {
+    return source.kind === 'folder' ? source.folder : source.baseUrl;
 }
 
 export function parsePrivateRelease(raw: unknown): PrivateRelease {
@@ -37,6 +47,8 @@ export function parsePrivateRelease(raw: unknown): PrivateRelease {
         typeof data.version !== 'string' ||
         !semver.valid(data.version) ||
         typeof data.installer !== 'string' ||
+        // a bare file name on every OS: it is joined to a folder or a release URL
+        /[\\/]/.test(data.installer) ||
         path.basename(data.installer) !== data.installer ||
         !data.installer.toLowerCase().endsWith('.exe') ||
         typeof data.sha512 !== 'string' ||
@@ -64,30 +76,70 @@ export function readPrivateRelease(folder: string): PrivateRelease | null {
     return parsePrivateRelease(JSON.parse(fs.readFileSync(manifest, 'utf8')));
 }
 
+/** latest.json from the source; null when it has none yet (an empty folder, or no release). */
+export async function fetchPrivateRelease(source: ReleaseSource, fetchImpl: FetchLike = fetch): Promise<PrivateRelease | null> {
+    if (source.kind === 'folder') {
+        return readPrivateRelease(source.folder);
+    }
+    const response = await fetchImpl(`${source.baseUrl}/${RELEASES_MANIFEST}`, { signal: AbortSignal.timeout(30_000) });
+    if (response.status === 404) {
+        return null;
+    }
+    if (!response.ok) {
+        throw new Error(`Could not read the private release (HTTP ${response.status}).`);
+    }
+    return parsePrivateRelease(await response.json());
+}
+
 export function isNewerVersion(candidate: string, current: string): boolean {
     return Boolean(semver.valid(candidate) && semver.valid(current) && semver.gt(candidate, current));
 }
 
-export function sha512File(filePath: string): string {
-    return crypto.createHash('sha512').update(fs.readFileSync(filePath)).digest('hex');
+export async function sha512File(filePath: string): Promise<string> {
+    const hash = crypto.createHash('sha512');
+    await pipeline(fs.createReadStream(filePath), hash);
+    return hash.digest('hex');
+}
+
+async function verifyInstaller(target: string, release: PrivateRelease, problem: string): Promise<void> {
+    if (fs.statSync(target).size !== release.size || (await sha512File(target)) !== release.sha512) {
+        fs.rmSync(target, { force: true });
+        throw new Error(`The installer ${release.installer} does not match latest.json (${problem}).`);
+    }
 }
 
 /**
- * Copy the installer out of the synced folder (OneDrive may only hold a placeholder until it is
- * read) and check it against latest.json before anything runs it.
+ * Copy or download the installer into targetDir and check it against latest.json before anything
+ * runs it. A synced folder may only hold a placeholder until the file is read.
  */
-export function stageInstaller(folder: string, release: PrivateRelease, targetDir: string): string {
-    const source = path.join(folder, release.installer);
-    if (!fs.existsSync(source)) {
-        throw new Error(`The installer ${release.installer} is not in the releases folder yet. Wait for it to finish syncing.`);
-    }
+export async function stageInstaller(
+    source: ReleaseSource,
+    release: PrivateRelease,
+    targetDir: string,
+    fetchImpl: FetchLike = fetch
+): Promise<string> {
     fs.mkdirSync(targetDir, { recursive: true });
     const target = path.join(targetDir, release.installer);
-    fs.copyFileSync(source, target);
-    if (fs.statSync(target).size !== release.size || sha512File(target) !== release.sha512) {
-        fs.rmSync(target, { force: true });
-        throw new Error(`The installer ${release.installer} does not match latest.json (still syncing, or damaged).`);
+    if (source.kind === 'folder') {
+        const from = path.join(source.folder, release.installer);
+        if (!fs.existsSync(from)) {
+            throw new Error(`The installer ${release.installer} is not in the releases folder yet. Wait for it to finish syncing.`);
+        }
+        fs.copyFileSync(from, target);
+        await verifyInstaller(target, release, 'still syncing, or damaged');
+        return target;
     }
+    const response = await fetchImpl(`${source.baseUrl}/${encodeURIComponent(release.installer)}`);
+    if (!response.ok || !response.body) {
+        throw new Error(`Could not download ${release.installer} (HTTP ${response.status}).`);
+    }
+    try {
+        await pipeline(Readable.fromWeb(response.body as import('node:stream/web').ReadableStream), fs.createWriteStream(target));
+    } catch (error) {
+        fs.rmSync(target, { force: true });
+        throw error;
+    }
+    await verifyInstaller(target, release, 'the download was cut short or damaged');
     return target;
 }
 

@@ -168,7 +168,7 @@ describe('desktop update offers', () => {
     });
 });
 
-describe('private builds update from the releases folder', () => {
+describe('private builds update from their own releases', () => {
     const crypto = require('node:crypto') as typeof import('node:crypto');
     const fs = require('node:fs') as typeof import('node:fs');
     const os = require('node:os') as typeof import('node:os');
@@ -231,17 +231,27 @@ describe('private builds update from the releases folder', () => {
         expect(mocks.downloadUpdate).not.toHaveBeenCalled();
     });
 
-    it('reports a missing releases folder setting as an error', async () => {
+    it("reads the fork's GitHub release when no folder is set", async () => {
         mocks.getPrivateUpdatesFolder.mockReturnValue('');
-        const env = { ...process.env };
-        delete process.env.OneDrive;
-        delete process.env.OneDriveConsumer;
-        delete process.env.OneDriveCommercial;
+        const bytes = 'installer 2026.1221.1';
+        const manifest = {
+            version: '2026.1221.1',
+            installer: 'GameSentenceMiner-Setup-2026.1221.1.exe',
+            sha512: crypto.createHash('sha512').update(bytes).digest('hex'),
+            size: Buffer.byteLength(bytes),
+        };
+        const fetchMock = vi.fn(async () => new Response(JSON.stringify(manifest)));
+        vi.stubGlobal('fetch', fetchMock);
         try {
             const status = await manager.checkAppUpdateStatus();
-            expect(status.error).toMatch(/releases folder/);
+            expect(status).toMatchObject({ latestVersion: '2026.1221.1', updateAvailable: true, error: null });
+            expect(fetchMock).toHaveBeenCalledWith(
+                'https://github.com/Dvelasquera171/GameSentenceMiner/releases/download/private-latest/latest.json',
+                expect.anything()
+            );
+            expect(mocks.checkForUpdates).not.toHaveBeenCalled();
         } finally {
-            process.env = env;
+            vi.unstubAllGlobals();
         }
     });
 });

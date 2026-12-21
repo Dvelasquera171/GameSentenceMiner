@@ -14,11 +14,13 @@ import {
 } from '../util.js';
 import { getPrivateUpdatesFolder, getPullPreReleases, getPythonExtras, setPythonExtras } from '../store.js';
 import {
+    describeReleaseSource,
+    fetchPrivateRelease,
     isNewerVersion,
-    readPrivateRelease,
-    resolveReleasesFolder,
+    resolveReleaseSource,
     stageInstaller,
     type PrivateRelease,
+    type ReleaseSource,
 } from '../distribution.js';
 import { checkForUpdates } from '../update_checker.js';
 import {
@@ -806,10 +808,10 @@ export class UpdateManager {
 
         try {
             if (isPrivateDistribution()) {
-                const candidate = this.privateReleaseCandidate();
+                const candidate = await this.privateReleaseCandidate();
                 const latestVersion = candidate?.release.version ?? null;
                 const available = Boolean(latestVersion && isNewerVersion(latestVersion, app.getVersion()));
-                log.info(`[Updater] private build: current=${app.getVersion()} folder=${latestVersion ?? 'none'} available=${available}`);
+                log.info(`[Updater] private build: current=${app.getVersion()} release=${latestVersion ?? 'none'} available=${available}`);
                 this.appStatusCache = this.createAppStatus(latestVersion, available);
                 return this.appStatusCache;
             }
@@ -936,23 +938,21 @@ export class UpdateManager {
         }
     }
 
-    private privateReleaseCandidate(): { folder: string; release: PrivateRelease } | null {
-        const folder = resolveReleasesFolder(getPrivateUpdatesFolder());
-        if (!folder) {
-            throw new Error('No releases folder: set one under Settings, or set up OneDrive.');
-        }
-        const release = readPrivateRelease(folder);
-        return release ? { folder, release } : null;
+    private async privateReleaseCandidate(): Promise<{ source: ReleaseSource; release: PrivateRelease } | null> {
+        const source = resolveReleaseSource(getPrivateUpdatesFolder());
+        const release = await fetchPrivateRelease(source);
+        log.info(`[Updater] private releases from ${describeReleaseSource(source)}`);
+        return release ? { source, release } : null;
     }
 
-    /** Private build: run the installer from the releases folder, silently, then start GSM again. */
+    /** Private build: run the installer from the private release, silently, then start GSM again. */
     private async installPrivateRelease(status: AppUpdateStatus): Promise<void> {
-        const candidate = this.privateReleaseCandidate();
+        const candidate = await this.privateReleaseCandidate();
         if (!candidate || candidate.release.version !== status.latestVersion) {
-            throw new Error('The release in your releases folder changed. Check for updates again.');
+            throw new Error('The private release changed. Check for updates again.');
         }
-        const installer = stageInstaller(
-            candidate.folder,
+        const installer = await stageInstaller(
+            candidate.source,
             candidate.release,
             path.join(app.getPath('temp'), 'gsm-private-update')
         );

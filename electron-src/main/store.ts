@@ -176,7 +176,7 @@ interface StoreConfig {
     startConsoleMinimized: boolean;
     autoUpdateElectron: boolean;
     autoUpdateGSMApp: boolean;
-    // Private builds: folder with latest.json + installers (empty: OneDrive\GSM releases).
+    // Private builds: folder with latest.json + installers (empty: the fork's private-latest GitHub release).
     privateUpdatesFolder: string;
     autoUpdateTexthook: boolean;
     customPythonPackage: string;
